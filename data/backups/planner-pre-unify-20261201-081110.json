@@ -1,0 +1,604 @@
+{
+  "todos": [
+    {
+      "id": "t1",
+      "title": "아침 약 챙겨 먹기",
+      "date": "2026-11-30",
+      "category": "개인",
+      "status": "완료",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t2",
+      "title": "왕숙 한신더휴 센텀 청약 접수",
+      "date": "2026-11-30",
+      "category": "부동산",
+      "status": "시작 전",
+      "priority": "높음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T17:06:43+09:00"
+    },
+    {
+      "id": "t3",
+      "title": "행복주택 LH수서1 접수 확인",
+      "date": "2026-11-30",
+      "category": "부동산",
+      "status": "시작 전",
+      "priority": "높음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t4",
+      "title": "Laze/Raze 시안 리뷰",
+      "date": "2026-11-30",
+      "category": "공부",
+      "status": "진행 중",
+      "priority": "높음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t5",
+      "title": "주간 리뷰 초안",
+      "date": "2026-11-30",
+      "category": "개인",
+      "status": "시작 전",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t6",
+      "title": "장보기",
+      "date": "2026-11-30",
+      "category": "개인",
+      "status": "시작 전",
+      "priority": "낮음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t7",
+      "title": "책 30분 읽기",
+      "date": "2026-11-30",
+      "category": "공부",
+      "status": "시작 전",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t10",
+      "title": "11월 지출 메모 정리",
+      "date": "2026-11-29",
+      "category": "개인",
+      "status": "완료",
+      "priority": "낮음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t11",
+      "title": "주간 식단 가볍게 계획하기",
+      "date": "2026-12-01",
+      "category": "개인",
+      "status": "시작 전",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t12",
+      "title": "도서관 책 반납",
+      "date": "2026-12-02",
+      "category": "개인",
+      "status": "시작 전",
+      "priority": "낮음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t13",
+      "title": "기획 메모 다시 읽기",
+      "date": "2026-12-03",
+      "category": "공부",
+      "status": "시작 전",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t14",
+      "title": "친구에게 안부 연락",
+      "date": "2026-12-05",
+      "category": "개인",
+      "status": "시작 전",
+      "priority": "낮음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t15",
+      "title": "겨울 옷 정리",
+      "date": "2026-12-06",
+      "category": "기타",
+      "status": "시작 전",
+      "priority": "낮음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t16",
+      "title": "월간 계획 돌아보기",
+      "date": "2026-12-01",
+      "category": "개인",
+      "status": "시작 전",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t17",
+      "title": "동네 마트 들르기",
+      "date": "2026-11-24",
+      "category": "개인",
+      "status": "완료",
+      "priority": "낮음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t18",
+      "title": "산책 코스 사진 정리",
+      "date": "2026-11-18",
+      "category": "기타",
+      "status": "시작 전",
+      "priority": "낮음",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t19",
+      "title": "책상 위 서류 정리",
+      "date": "2026-11-12",
+      "category": "개인",
+      "status": "완료",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    },
+    {
+      "id": "t20",
+      "title": "12월 첫 주 루틴 점검",
+      "date": "2026-12-07",
+      "category": "개인",
+      "status": "시작 전",
+      "priority": "중간",
+      "notes": "",
+      "createdAt": "2026-11-29T20:00:00+09:00",
+      "updatedAt": "2026-11-30T08:30:00+09:00"
+    }
+  ],
+  "events": [
+    {
+      "id": "e1",
+      "title": "아침 천천히 시작하기",
+      "date": "2026-11-30",
+      "start": "08:30",
+      "end": "09:00",
+      "tag": "개인",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e2",
+      "title": "청약 공고 다시 확인",
+      "date": "2026-11-30",
+      "start": "08:00",
+      "end": "10:30",
+      "tag": "업무",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e3",
+      "title": "점심 산책",
+      "date": "2026-11-30",
+      "start": "12:30",
+      "end": "13:10",
+      "tag": "건강",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e4",
+      "title": "Laze/Raze 시안 리뷰",
+      "date": "2026-11-30",
+      "start": "15:00",
+      "end": "16:00",
+      "tag": "업무",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e5",
+      "title": "저녁 운동",
+      "date": "2026-11-30",
+      "start": "19:00",
+      "end": "20:00",
+      "tag": "건강",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e6",
+      "title": "주간 일정 살펴보기",
+      "date": "2026-12-01",
+      "start": "09:30",
+      "end": "10:00",
+      "tag": "개인",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e7",
+      "title": "도서관 들르기",
+      "date": "2026-12-02",
+      "start": "17:00",
+      "end": "17:40",
+      "tag": "이동",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e8",
+      "title": "친구와 저녁 약속",
+      "date": "2026-12-04",
+      "start": "18:30",
+      "end": "20:00",
+      "tag": "약속",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e9",
+      "title": "가벼운 스트레칭 클래스",
+      "date": "2026-12-06",
+      "start": "10:00",
+      "end": "11:00",
+      "tag": "건강",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e10",
+      "title": "동네 산책",
+      "date": "2026-11-27",
+      "start": "16:30",
+      "end": "17:10",
+      "tag": "건강",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e11",
+      "title": "주말 장보기",
+      "date": "2026-11-21",
+      "start": "11:00",
+      "end": "12:00",
+      "tag": "이동",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e12",
+      "title": "월말 정리 시간",
+      "date": "2026-11-30",
+      "start": "21:00",
+      "end": "21:30",
+      "tag": "개인",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e13",
+      "title": "새 달 계획 노트",
+      "date": "2026-12-10",
+      "start": "09:00",
+      "end": "09:45",
+      "tag": "개인",
+      "notes": "",
+      "done": false
+    },
+    {
+      "id": "e14",
+      "title": "따뜻한 차 마시기",
+      "date": "2026-11-14",
+      "start": "15:00",
+      "end": "15:30",
+      "tag": "개인",
+      "notes": "",
+      "done": false
+    }
+  ],
+  "routines": [
+    {
+      "id": "r1",
+      "name": "고지혈증 약 먹기",
+      "createdAt": "2026-11-01"
+    },
+    {
+      "id": "r2",
+      "name": "비타민",
+      "createdAt": "2026-11-01"
+    },
+    {
+      "id": "r3",
+      "name": "오메가3",
+      "createdAt": "2026-11-01"
+    },
+    {
+      "id": "r4",
+      "name": "물 2L 마시기",
+      "createdAt": "2026-11-01"
+    },
+    {
+      "id": "r5",
+      "name": "스트레칭 10분",
+      "createdAt": "2026-11-01"
+    }
+  ],
+  "routineLogs": {
+    "2026-11-01": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r5": true
+    },
+    "2026-11-02": {
+      "r1": true,
+      "r2": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-03": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-04": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true
+    },
+    "2026-11-05": {
+      "r1": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-06": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-07": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r5": true
+    },
+    "2026-11-08": {
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-09": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-10": {
+      "r1": true,
+      "r2": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-11": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-12": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true
+    },
+    "2026-11-13": {
+      "r1": true,
+      "r3": true,
+      "r5": true
+    },
+    "2026-11-14": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-15": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-16": {
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-17": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-18": {
+      "r1": true,
+      "r2": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-19": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r5": true
+    },
+    "2026-11-20": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true
+    },
+    "2026-11-21": {
+      "r1": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-22": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-23": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-24": {
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-25": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r5": true
+    },
+    "2026-11-26": {
+      "r1": true,
+      "r2": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-27": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-28": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": true
+    },
+    "2026-11-29": {
+      "r1": true,
+      "r3": true,
+      "r4": true,
+      "r5": true
+    },
+    "2026-11-30": {
+      "r1": true,
+      "r2": true,
+      "r3": true,
+      "r4": false
+    }
+  },
+  "diaries": {
+    "2026-11-30": {
+      "text": "월요일이라 천천히 시동을 걸었다. 청약 일정을 확인하고, 오후에는 시안 리뷰를 마무리할 생각이다. 점심 산책은 꼭 다녀오기.",
+      "updatedAt": "2026-11-30T08:34:00+09:00"
+    },
+    "2026-11-29": {
+      "text": "집에서 커피를 내려 마시며 다음 주 일정을 정리했다. 해야 할 일을 조금 적어두니 마음이 가벼워졌다.",
+      "updatedAt": "2026-11-29T18:20:00+09:00"
+    },
+    "2026-11-26": {
+      "text": "바람이 차가워져서 산책 뒤 따뜻한 차를 마셨다. 저녁은 간단하게 먹고 일찍 쉬었다.",
+      "updatedAt": "2026-11-26T21:08:00+09:00"
+    }
+  },
+  "weeklyNotes": {
+    "2026-W49": {
+      "text": "이번 주에는 꼭 필요한 일부터 차분히 처리하고, 저녁 산책 시간을 지켜보기.",
+      "updatedAt": "2026-11-30T08:40:00+09:00"
+    }
+  },
+  "prefs": {
+    "theme": "laze",
+    "view": "daily",
+    "todoView": "list",
+    "date": "2026-12-02",
+    "petals": true
+  },
+  "todoCategories": [
+    "공부",
+    "부동산",
+    "업무",
+    "개인",
+    "기타"
+  ],
+  "scheduleCategories": [
+    "업무",
+    "개인",
+    "건강",
+    "기타",
+    "이동",
+    "약속"
+  ]
+}
