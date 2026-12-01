@@ -49,7 +49,7 @@ export const RAZE_PRESETS: { id: RazePresetId; name: string; palette: RazePalett
     id: "amber-navy",
     name: "앰버 네이비",
     palette: {
-      bg: "#0B1224", surface: "#141C34", popover: "#1A2444", border: "#5A6CA3",
+      bg: "#0B1224", surface: "#141C34", popover: "#1A2444", border: "#46578A",
       primary: "#FF8A2B", secondary: "#FFD166", tertiary: "#C8F542", warning: "#FFD166", text: "#F3EDE3",
       muted: "#B0A898", disabled: "#6A655C", accentBg: "#3A2410", onAccent: "#0B1224",
     },

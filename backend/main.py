@@ -30,11 +30,11 @@ DIST_DIR = ROOT_DIR / "frontend" / "dist"
 KST = ZoneInfo("Asia/Seoul")
 _lock = threading.RLock()
 DEFAULT_CATEGORIES = ["공부", "부동산", "업무", "개인", "기타", "건강", "이동", "약속"]
-TODO_PRIORITIES = {"높음", "중간", "낮음"}
+LEGACY_IMPORTANT_PRIORITIES = {"높음", "high"}
 RAZE_PRESETS = {
     "neon-city": {"border": "#2E2A66"},
     "teal-night": {"border": "#1A4D5C"},
-    "amber-navy": {"border": "#5A6CA3"},
+    "amber-navy": {"border": "#46578A"},
 }
 RAZE_COLOR_KEYS = {"bg", "card", "border", "primary", "secondary", "tertiary", "text"}
 RAZE_HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -74,7 +74,7 @@ def sample_state() -> dict[str, Any]:
             "date": item_date,
             "category": category,
             "done": done,
-            "priority": priority,
+            "important": priority == "높음",
             "memo": "",
             **({"completedAt": "2026-11-30T08:30:00+09:00"} if done else {}),
             "createdAt": "2026-11-29T20:00:00+09:00",
@@ -105,7 +105,7 @@ def sample_state() -> dict[str, Any]:
         todos.append({
             "id": item_id, "title": title, "date": item_date, "startTime": start,
             "durationMin": max(1, end_minute - start_minute), "category": tag,
-            "priority": "중간", "memo": "", "done": False,
+            "important": False, "memo": "", "done": False,
             "createdAt": "2026-11-29T20:00:00+09:00", "updatedAt": "2026-11-30T08:30:00+09:00",
         })
 
@@ -161,10 +161,10 @@ def valid_state(value: Any) -> bool:
     return all(key in value["prefs"] for key in ("theme", "view", "todoView", "date"))
 
 
-def normalize_priority(priority: Any) -> str:
-    if priority == "보통":
-        return "중간"
-    return priority if isinstance(priority, str) and priority in TODO_PRIORITIES else "중간"
+def normalize_important(important: Any = None, legacy_priority: Any = None) -> bool:
+    if isinstance(important, bool):
+        return important
+    return isinstance(legacy_priority, str) and legacy_priority in LEGACY_IMPORTANT_PRIORITIES
 
 
 def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
@@ -274,7 +274,8 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
         if primary_tag_id not in todo["tagIds"]:
             primary_tag_id = todo["tagIds"][0] if todo["tagIds"] else None
         todo["primaryTagId"] = primary_tag_id
-        todo["priority"] = normalize_priority(todo.get("priority"))
+        todo["important"] = normalize_important(todo.get("important"), todo.get("priority"))
+        todo.pop("priority", None)
         todo.setdefault("date", None)
         todo.setdefault("createdAt", now_kst())
         todo.setdefault("updatedAt", todo["createdAt"])
@@ -324,7 +325,7 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
             "id": event_id,
             "legacyScheduleId": event_id,
             "title": str(event["title"]),
-            "priority": "중간",
+            "important": False,
             "date": event.get("date"),
             "startTime": start,
             "durationMin": duration,
@@ -711,13 +712,18 @@ def tag_name_exists(name: str, tags: list[dict[str, Any]], except_id: str | None
 def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
-    allowed = {"title", "date", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
+    allowed = {"title", "date", "important", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
+    if "important" in payload and not isinstance(payload["important"], bool):
+        raise HTTPException(status_code=422, detail="중요 여부는 true 또는 false여야 합니다.")
 
     def change(data: dict[str, Any]) -> dict[str, Any]:
         item = next((row for row in data["todos"] if row.get("id") == item_id), None)
         if item is None:
             raise HTTPException(status_code=404, detail="할 일을 찾을 수 없습니다.")
         changes = {key: value for key, value in payload.items() if key in allowed}
+        if "important" not in changes and "priority" in changes:
+            changes["important"] = normalize_important(legacy_priority=changes["priority"])
+        changes.pop("priority", None)
         if "date" in changes:
             changes["date"] = require_date(str(changes["date"])) if changes["date"] else None
         if "startTime" in changes and changes["startTime"] not in (None, ""):
@@ -750,7 +756,8 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         elif item.get("startTime") and not item.get("durationMin"):
             item["durationMin"] = 30
         item.pop("category", None)
-        item["priority"] = normalize_priority(item.get("priority"))
+        item["important"] = normalize_important(item.get("important"), item.get("priority"))
+        item.pop("priority", None)
         if "done" in changes:
             if item["done"]:
                 item["completedAt"] = now_kst()
@@ -1053,11 +1060,13 @@ def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
     done = payload.get("done", False)
     if not isinstance(done, bool):
         raise HTTPException(status_code=422, detail="완료 여부는 true 또는 false여야 합니다.")
+    if "important" in payload and not isinstance(payload["important"], bool):
+        raise HTTPException(status_code=422, detail="중요 여부는 true 또는 false여야 합니다.")
     stamp = now_kst()
     todo = {
         "id": new_id("todo"), "title": payload["title"].strip(), "date": item_date,
         "startTime": start_time or None, "durationMin": duration,
-        "priority": normalize_priority(payload.get("priority", "중간")),
+        "important": normalize_important(payload.get("important"), payload.get("priority")),
         "memo": payload.get("memo", "") if isinstance(payload.get("memo", ""), str) else "",
         "done": done,
         "tagIds": [], "primaryTagId": None,

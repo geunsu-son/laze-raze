@@ -147,7 +147,7 @@ export function usePlanner() {
     } : previous);
   });
 
-  const addTodo = async (fields: Pick<Todo, "title" | "priority"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
+  const addTodo = async (fields: Pick<Todo, "title" | "important"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
     const created = await queuedRequest<Todo>("/api/todos", { method: "POST", body: JSON.stringify(fields) }).catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "할 일을 추가하지 못했습니다.");
       setSaveStatus("저장 실패");

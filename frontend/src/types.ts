@@ -1,4 +1,3 @@
-export type Priority = "높음" | "중간" | "낮음";
 export type TagColor = "rose" | "sage" | "sky" | "amber" | "violet" | "slate" | "coral" | "teal";
 export const TAG_COLOR_TOKENS: TagColor[] = ["rose", "sage", "sky", "amber", "violet", "slate", "coral", "teal"];
 
@@ -21,7 +20,7 @@ export interface Todo {
   durationMin?: number | null;
   tagIds: string[];
   primaryTagId: string | null;
-  priority: Priority;
+  important: boolean;
   memo: string;
   done: boolean;
   completedAt?: string | null;

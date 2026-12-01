@@ -1,5 +1,4 @@
 import type { CSSProperties, DragEventHandler, MouseEventHandler, PointerEventHandler } from "react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { timeMinutes } from "./dates";
@@ -16,7 +15,6 @@ type TimedTodoRowProps = {
   variant?: Variant;
   showTime?: boolean;
   timeLabel?: string;
-  showPriority?: boolean;
   showDate?: boolean;
   className?: string;
   style?: CSSProperties;
@@ -50,6 +48,13 @@ function TrashSvg() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M8 6V4h8v2m3 0-.9 14H5.9L5 6m4 4v6m6-6v6" /></svg>;
 }
 
+export function TodoImportantIcon() {
+  return <i className="todo-important-icon" role="img" aria-label="중요">
+    <small className="todo-important-star" aria-hidden="true">★</small>
+    <svg className="todo-important-flame" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.2 1.2c.4 2.1-.4 3.2-1.6 4.5-.8.9-1.5 1.8-1.5 3.2a2.3 2.3 0 0 0 4.6 0c0-.9-.4-1.7-1.1-2.5 2.6 1 4.1 3 4.1 5.1a5.7 5.7 0 0 1-11.4 0c0-2.2 1.2-4 3.3-6.2.9-1 1.6-2 1.8-3.7 0-.2 1.3-.4 1.8-.4Z" /></svg>
+  </i>;
+}
+
 export function TimedTodoRow({
   todo,
   primaryTag,
@@ -57,7 +62,6 @@ export function TimedTodoRow({
   variant = "gallery",
   showTime = Boolean(todo.startTime),
   timeLabel,
-  showPriority = false,
   showDate = false,
   className = "",
   style,
@@ -78,13 +82,14 @@ export function TimedTodoRow({
     todo.done ? "is-done" : "",
     className,
   ].filter(Boolean).join(" ");
+  const memo = todo.memo.trim();
+  const memoTooltipId = memo ? `todo-memo-${todo.id}` : undefined;
 
-  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-describedby={memoTooltipId} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <section className="timed-todo-main">
       {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
-      <strong className="timed-todo-title" title={todo.title}>{todo.title}</strong>
+      <strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>
       {primaryTag && <TagChip tag={primaryTag} className="timed-todo-tag" />}
-      {showPriority && <span className="timed-todo-priority"><Badge label={todo.priority} variant={todo.priority === "높음" ? "warning" : "neutral"} /></span>}
       {showDate && todo.date && <time className="timed-todo-date" dateTime={todo.date}>{todo.date}</time>}
     </section>
     <section className="timed-todo-controls" onClick={(event) => event.stopPropagation()}>
@@ -94,6 +99,7 @@ export function TimedTodoRow({
       </nav>
       <CheckboxInput label={todo.title + " 완료"} isLabelHidden className="timed-todo-checkbox" size="sm" value={todo.done} onChange={(done) => onToggleDone?.(done)} />
     </section>
+    {memo && <small id={memoTooltipId} className="todo-memo-tooltip" role="tooltip">{memo}</small>}
     {onResizePointerDown && <button className="timed-todo-resize" type="button" aria-label={todo.title + " 소요 시간 조절"} onPointerDown={onResizePointerDown} onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onClick={(event) => event.stopPropagation()} />}
   </article>;
 }

@@ -4,14 +4,13 @@ import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Dialog } from "@astryxdesign/core/Dialog";
-import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { formatDate, isoWeekKey, monthDates, monthLabel, nowKst, timeMinutes, todayKst, weekDates } from "./dates";
 import { TagChip } from "./TagChip";
-import { TimedTodoRow, timeRange } from "./TimedTodoRow";
+import { TimedTodoRow, TodoImportantIcon, timeRange } from "./TimedTodoRow";
 import type { usePlanner } from "./App";
-import { TAG_COLOR_TOKENS, type HealthOverview, type HealthPhoto, type HealthRecord, type InBody, type Meal, type PlannerState, type Priority, type Tag, type Todo, type Workout } from "./types";
+import { TAG_COLOR_TOKENS, type HealthOverview, type HealthPhoto, type HealthRecord, type InBody, type Meal, type PlannerState, type Tag, type Todo, type Workout } from "./types";
 
 type Actions = Pick<ReturnType<typeof usePlanner>,
   "updatePrefs" | "addTodo" | "patchTodo" | "deleteTodo" | "addTag" |
@@ -31,8 +30,6 @@ function setTransparentDragImage(dataTransfer: DataTransfer) {
   dataTransfer.setDragImage(canvas, 0, 0);
 }
 
-const priorities: Priority[] = ["높음", "중간", "낮음"];
-const priorityRank: Record<Priority, number> = { 높음: 0, 중간: 1, 낮음: 2 };
 const durationOptions = [15, 30, 45, 60, 90, 120, 180];
 const weekdays = ["월", "화", "수", "목", "금", "토", "일"];
 function primaryTagFor(todo: Todo, tags: Tag[]) {
@@ -49,7 +46,7 @@ function sortTodos(todos: Todo[]) {
     const bTimed = Boolean(b.startTime);
     if (aTimed !== bTimed) return aTimed ? -1 : 1;
     if (aTimed && bTimed) return (a.startTime ?? "").localeCompare(b.startTime ?? "");
-    return priorityRank[a.priority] - priorityRank[b.priority];
+    return Number(b.important) - Number(a.important);
   });
 }
 
@@ -118,7 +115,7 @@ function TodoEditor({ todo, tags, actions, onSave, onClose }: { todo: Todo; tags
   const [title, setTitle] = useState(todo.title);
   const [tagIds, setTagIds] = useState(todo.tagIds);
   const [primaryTagId, setPrimaryTagId] = useState(todo.primaryTagId);
-  const [priority, setPriority] = useState<Priority>(todo.priority);
+  const [important, setImportant] = useState(todo.important);
   const [date, setDate] = useState(todo.date ?? "");
   const [startTime, setStartTime] = useState(todo.startTime ?? "");
   const [durationMin, setDurationMin] = useState(todo.durationMin ?? 30);
@@ -129,7 +126,7 @@ function TodoEditor({ todo, tags, actions, onSave, onClose }: { todo: Todo; tags
       title: title.trim() || todo.title,
       tagIds,
       primaryTagId,
-      priority,
+      important,
       date: date || null,
       startTime: releaseTime || !startTime ? null : startTime,
       durationMin: releaseTime || !startTime ? null : durationMin,
@@ -142,9 +139,8 @@ function TodoEditor({ todo, tags, actions, onSave, onClose }: { todo: Todo; tags
     <section className="editor-dialog-content">
       <header className="dialog-heading"><h2>할일 수정</h2><Button label="닫기" variant="ghost" onClick={onClose} /></header>
       <form className="editor-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
-        <TextInput label="제목" value={title} onChange={setTitle} />
+        <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} /><CheckboxInput label="중요" value={important} onChange={setImportant} /></section>
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} onAddTag={actions.addTag} />
-        <Selector label="중요도" value={priority} options={priorities} onChange={(value) => value && setPriority(value as Priority)} />
         <PlannerDateField value={date} onChange={setDate} />
         <label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={startTime} onChange={(event) => setStartTime(event.currentTarget.value)} /></label>
         <label className="planner-date-field"><span>소요 시간</span><select className="planner-date-control" value={durationMin} onChange={(event) => setDurationMin(Number(event.currentTarget.value))}>
@@ -162,7 +158,7 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, o
   const [title, setTitle] = useState("");
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [primaryTagId, setPrimaryTagId] = useState<string | null>(null);
-  const [priority, setPriority] = useState<Priority>("중간");
+  const [important, setImportant] = useState(false);
   const [todoDate, setTodoDate] = useState(date);
   const [time, setTime] = useState(startTime);
   const [duration, setDuration] = useState(durationMin);
@@ -177,13 +173,12 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, o
         const cleanTitle = title.trim();
         if (!cleanTitle || busy) return;
         setBusy(true);
-        const added = await actions.addTodo({ title: cleanTitle, date: todoDate || null, tagIds, primaryTagId, priority, startTime: time || null, durationMin: time ? duration : null, memo });
+        const added = await actions.addTodo({ title: cleanTitle, important, date: todoDate || null, tagIds, primaryTagId, startTime: time || null, durationMin: time ? duration : null, memo });
         setBusy(false);
         if (added) onClose();
       }}>
-        <TextInput label="제목" value={title} onChange={setTitle} placeholder="할 일을 입력하세요" />
+        <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} placeholder="할 일을 입력하세요" /><CheckboxInput label="중요" value={important} onChange={setImportant} /></section>
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} onAddTag={actions.addTag} />
-        <Selector label="중요도" value={priority} options={priorities} onChange={(value) => value && setPriority(value as Priority)} />
         <PlannerDateField value={todoDate} onChange={setTodoDate} />
         <label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={time} onChange={(event) => setTime(event.currentTarget.value)} /></label>
         <label className="planner-date-field"><span>소요 시간</span><select className="planner-date-control" value={duration} onChange={(event) => setDuration(Number(event.currentTarget.value))}>{durationOptions.map((value) => <option key={value} value={value}>{value}분</option>)}</select></label>
@@ -194,7 +189,7 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, o
   </Dialog>;
 }
 
-function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, showTime = Boolean(todo.startTime), showPriority = true, density = "comfortable", variant = "list", className = "", onTodoDragEnd }: { todo: Todo; actions: Actions; tags: Tag[]; allowDrag?: boolean; showDate?: boolean; showTime?: boolean; showPriority?: boolean; density?: "comfortable" | "compact"; variant?: "list" | "weekly"; className?: string; onTodoDragEnd?: (id: string) => void }) {
+function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, showTime = Boolean(todo.startTime), density = "comfortable", variant = "list", className = "", onTodoDragEnd }: { todo: Todo; actions: Actions; tags: Tag[]; allowDrag?: boolean; showDate?: boolean; showTime?: boolean; density?: "comfortable" | "compact"; variant?: "list" | "weekly"; className?: string; onTodoDragEnd?: (id: string) => void }) {
   const [editing, setEditing] = useState(false);
   const canDrag = allowDrag && !todo.startTime && window.matchMedia("(min-width: 801px)").matches;
   const onDragStart = (event: DragEvent<HTMLElement>) => {
@@ -213,7 +208,7 @@ function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, sh
   };
 
   return <>
-    <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density={density} variant={variant} showTime={showTime} showPriority={showPriority} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
+    <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density={density} variant={variant} showTime={showTime} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
     {editing && <TodoEditor todo={todo} tags={tags} actions={actions} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} />}
   </>;
 }
@@ -325,8 +320,11 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
       const columnCount = columnEnds.length;
       return assigned.map(({ todo, start, end, column }) => {
         const top = ((start - DAY_START_MINUTES) / 60) * hourHeight;
-        const height = Math.min(hourHeight * 17 - top, Math.max(MIN_TIMEBLOCK_HEIGHT, ((end - start) / 60) * hourHeight));
-        return { todo, style: { top: top + "px", height: height + "px", minHeight: MIN_TIMEBLOCK_HEIGHT + "px", left: "calc(" + ((column * 100) / columnCount) + "% + 2px)", width: "calc(" + (100 / columnCount) + "% - 4px)" } as CSSProperties };
+        const remainingHeight = hourHeight * 17 - top;
+        const durationHeight = ((end - start) / 60) * hourHeight;
+        const endsAtDayEnd = end === DAY_END_MINUTES;
+        const height = Math.min(remainingHeight, endsAtDayEnd ? durationHeight : Math.max(MIN_TIMEBLOCK_HEIGHT, durationHeight));
+        return { todo, style: { top: top + "px", height: height + "px", minHeight: (endsAtDayEnd ? height : MIN_TIMEBLOCK_HEIGHT) + "px", left: "calc(" + ((column * 100) / columnCount) + "% + 2px)", width: "calc(" + (100 / columnCount) + "% - 4px)" } as CSSProperties };
       });
     });
   }, [todos, hourHeight]);
@@ -337,11 +335,13 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
   const offHours = todos.filter((todo) => timeMinutes(todo.startTime ?? "09:00") < DAY_START_MINUTES || timeMinutes(todo.startTime ?? "09:00") >= DAY_END_MINUTES || timeMinutes(todo.startTime ?? "09:00") + (todo.durationMin ?? 30) > DAY_END_MINUTES);
   const dragPreviewTodo = dragDraft ? data.todos.find((todo) => todo.id === dragDraft.id && todo.date === date && !todo.startTime) ?? null : null;
   const dragPreviewTop = dragDraft ? ((dragDraft.startMin - DAY_START_MINUTES) / 60) * hourHeight : 0;
-  const dragPreviewHeight = dragDraft ? Math.min(hourHeight * 17 - dragPreviewTop, Math.max(MIN_TIMEBLOCK_HEIGHT, (dragDraft.durationMin / 60) * hourHeight)) : 0;
+  const dragPreviewEndsAtDayEnd = Boolean(dragDraft && dragDraft.startMin + dragDraft.durationMin >= DAY_END_MINUTES);
+  const dragPreviewDurationHeight = dragDraft ? (Math.min(DAY_END_MINUTES, dragDraft.startMin + dragDraft.durationMin) - Math.max(DAY_START_MINUTES, dragDraft.startMin)) / 60 * hourHeight : 0;
+  const dragPreviewHeight = dragDraft ? Math.min(hourHeight * 17 - dragPreviewTop, dragPreviewEndsAtDayEnd ? dragPreviewDurationHeight : Math.max(MIN_TIMEBLOCK_HEIGHT, dragPreviewDurationHeight)) : 0;
   const dragPreviewStyle: CSSProperties = {
     top: dragPreviewTop + "px",
     height: dragPreviewHeight + "px",
-    minHeight: MIN_TIMEBLOCK_HEIGHT + "px",
+    minHeight: (dragPreviewEndsAtDayEnd ? dragPreviewHeight : MIN_TIMEBLOCK_HEIGHT) + "px",
     left: "calc(0% + 2px)",
     width: "calc(100% - 4px)",
   };
@@ -447,15 +447,22 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
         {positioned.map(({ todo, style }) => {
           const isDragging = dragDraft?.id === todo.id;
           const durationMin = resizeDraft?.id === todo.id ? resizeDraft.durationMin : todo.durationMin ?? 30;
-          const naturalHeight = Math.max(MIN_TIMEBLOCK_HEIGHT, (durationMin / 60) * hourHeight);
-          const blockStyle = { ...style, height: naturalHeight + "px" };
+          const startMinute = timeMinutes(todo.startTime ?? "09:00");
+          const top = ((Math.max(DAY_START_MINUTES, startMinute) - DAY_START_MINUTES) / 60) * hourHeight;
+          const remainingHeight = Math.max(0, hourHeight * 17 - top);
+          const visibleDurationHeight = (Math.min(DAY_END_MINUTES, startMinute + durationMin) - Math.max(DAY_START_MINUTES, startMinute)) / 60 * hourHeight;
+          const endsAtDayEnd = startMinute + durationMin >= DAY_END_MINUTES;
+          const naturalHeight = Math.min(remainingHeight, endsAtDayEnd ? visibleDurationHeight : Math.max(MIN_TIMEBLOCK_HEIGHT, visibleDurationHeight));
+          const blockStyle = { ...style, height: naturalHeight + "px", minHeight: (endsAtDayEnd ? naturalHeight : MIN_TIMEBLOCK_HEIGHT) + "px" };
           const previewStart = isDragging ? dragDraft.startMin : null;
           const previewDuration = isDragging ? dragDraft.durationMin : durationMin;
           const previewTop = previewStart == null ? 0 : ((previewStart - DAY_START_MINUTES) / 60) * hourHeight;
+          const previewEndsAtDayEnd = previewStart != null && previewStart + previewDuration >= DAY_END_MINUTES;
+          const previewDurationHeight = previewStart == null ? 0 : (Math.min(DAY_END_MINUTES, previewStart + previewDuration) - Math.max(DAY_START_MINUTES, previewStart)) / 60 * hourHeight;
           const previewStyle = {
             top: previewTop + "px",
-            height: Math.min(hourHeight * 17 - previewTop, Math.max(MIN_TIMEBLOCK_HEIGHT, (previewDuration / 60) * hourHeight)) + "px",
-            minHeight: MIN_TIMEBLOCK_HEIGHT + "px",
+            height: Math.min(hourHeight * 17 - previewTop, previewEndsAtDayEnd ? previewDurationHeight : Math.max(MIN_TIMEBLOCK_HEIGHT, previewDurationHeight)) + "px",
+            minHeight: (previewEndsAtDayEnd ? Math.min(hourHeight * 17 - previewTop, previewDurationHeight) : MIN_TIMEBLOCK_HEIGHT) + "px",
             left: style.left,
             width: style.width,
           } as CSSProperties;
@@ -467,7 +474,6 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
               variant="timeline"
               showTime
               timeLabel={timeRange(todo)}
-              showPriority={false}
               className={(isDragging ? "is-drag-origin " : "") + (resizeDraft?.id === todo.id ? "is-resizing" : "")}
               style={blockStyle}
               ariaHidden={isDragging}
@@ -480,10 +486,10 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
               onDelete={() => actions.deleteTodo(todo.id)}
               onResizePointerDown={!isMobileTimeline ? (event) => beginResize(event, todo) : undefined}
             />
-            {isDragging && previewStart != null && <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density="compact" variant="timeline" showTime timeLabel={minutesToTime(previewStart) + "–" + minutesToTime(previewStart + previewDuration)} showPriority={false} className="is-dragging is-drag-preview" style={previewStyle} ariaHidden />}
+            {isDragging && previewStart != null && <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density="compact" variant="timeline" showTime timeLabel={minutesToTime(previewStart) + "–" + minutesToTime(previewStart + previewDuration)} className="is-dragging is-drag-preview" style={previewStyle} ariaHidden />}
           </Fragment>;
         })}
-        {dragPreviewTodo && dragDraft && <TimedTodoRow todo={dragPreviewTodo} primaryTag={primaryTagFor(dragPreviewTodo, tags)} density="compact" variant="timeline" showTime timeLabel={minutesToTime(dragDraft.startMin) + "–" + minutesToTime(dragDraft.startMin + dragDraft.durationMin)} showPriority={false} className="is-drag-preview" style={dragPreviewStyle} ariaHidden />}
+        {dragPreviewTodo && dragDraft && <TimedTodoRow todo={dragPreviewTodo} primaryTag={primaryTagFor(dragPreviewTodo, tags)} density="compact" variant="timeline" showTime timeLabel={minutesToTime(dragDraft.startMin) + "–" + minutesToTime(dragDraft.startMin + dragDraft.durationMin)} className="is-drag-preview" style={dragPreviewStyle} ariaHidden />}
       </section>
       {current && <p className="current-time-line" style={{ top: currentTop + "px" }} aria-hidden="true"><span className="current-time-badge">{current}</span><span className="current-time-rule" /></p>}
     </section>
@@ -733,10 +739,14 @@ export function DailyView({ data, actions }: { data: PlannerState; actions: Acti
     <section className={"daily-grid daily-mobile-" + mobileMode}>
       <Timeline data={data} actions={actions} date={date} dragDraft={dragDraft} setDragDraft={setDragDraft} />
       <section className="daily-side" ref={dailySideRef}>
-        <TodoSection data={data} actions={actions} date={date} includeTimed={isMobile && mobileMode === "list"} onTodoDragEnd={clearDragDraft} />
-        <HealthSection data={data} actions={actions} date={date} />
-        <RoutineChecklist data={data} actions={actions} date={date} />
-        <Diary data={data} actions={actions} date={date} />
+        <section className="daily-middle">
+          <TodoSection data={data} actions={actions} date={date} includeTimed={isMobile && mobileMode === "list"} onTodoDragEnd={clearDragDraft} />
+          <RoutineChecklist data={data} actions={actions} date={date} />
+        </section>
+        <section className="daily-right">
+          <HealthSection data={data} actions={actions} date={date} />
+          <Diary data={data} actions={actions} date={date} />
+        </section>
       </section>
     </section>
   </section>;
@@ -776,8 +786,8 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
           <button type="button" className="week-day-header" onClick={() => actions.updatePrefs({ date, view: "daily" })}><strong>{weekdays[index]} · {Number(date.slice(8))}</strong><HealthMarkers data={data} date={date} /></button>
           <section className="week-day-content">
             {todos.length ? <>
-              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime showPriority={false} className="is-timed" />)}</section>}
-              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime={false} showPriority={false} className="is-untimed" />)}</section>}
+              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime className="is-timed" />)}</section>}
+              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime={false} className="is-untimed" />)}</section>}
             </> : <button type="button" className="week-empty-open" onClick={() => actions.updatePrefs({ date, view: "daily" })}>할일 없음</button>}
           </section>
         </section>;
@@ -822,7 +832,14 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
           <strong>{Number(date.slice(8))}</strong>
           {(todos.length > 0 || data.meals.some((meal) => meal.date === date) || data.workouts.some((workout) => workout.date === date && workout.status !== "스킵") || data.inbody.some((record) => record.date === date)) && <small className="calendar-indicators" aria-label="건강 기록 마커">{todos.length > 0 && <i className="calendar-indicator is-todo" aria-label={`${todos.length}개 할일`} />}<HealthMarkers data={data} date={date} /></small>}
           {todos.length > 0 && <small>{todos.length} 할일</small>}
-          {todos.slice(0, 2).map((todo) => <small className="calendar-item" key={todo.id}>{todo.startTime ? timeRange(todo) + " " : ""}{todo.title}</small>)}
+          {todos.slice(0, 2).map((todo) => {
+            const memo = todo.memo.trim();
+            const memoTooltipId = memo ? `calendar-todo-memo-${todo.id}` : undefined;
+            return <small className="calendar-item" key={todo.id} aria-describedby={memoTooltipId}>
+              {todo.startTime ? timeRange(todo) + " " : ""}{todo.important && <TodoImportantIcon />}{todo.title}
+              {memo && <i id={memoTooltipId} className="calendar-item-tooltip" role="tooltip">{memo}</i>}
+            </small>;
+          })}
         </button>;
       })}</section>
     </section></Card>

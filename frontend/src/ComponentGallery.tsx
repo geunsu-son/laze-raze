@@ -42,7 +42,7 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Heading } from "@astryxdesign/core/Heading";
 import { formatDate } from "./dates";
-import { TimedTodoRow } from "./TimedTodoRow";
+import { TimedTodoRow, TodoImportantIcon } from "./TimedTodoRow";
 import type { Tag, Todo } from "./types";
 
 const categories = ["전체", "액션/버튼", "입력/폼", "네비게이션", "데이터/표시", "피드백/상태", "오버레이", "플래너 조합"] as const;
@@ -80,7 +80,7 @@ export function ComponentGallery() {
   const [tokenVisible, setTokenVisible] = useState(true);
   const [routineChecked, setRoutineChecked] = useState(false);
   const timedRowTag: Tag = { id: "gallery-work-tag", name: "업무", memo: "", color: "slate", archived: false, order: 0, createdAt: "", updatedAt: "" };
-  const timedRowDemo: Todo = { id: "gallery-time-row", title: "Laze/Raze 시안 리뷰", date: "2026-11-30", startTime: "15:00", durationMin: 60, tagIds: [timedRowTag.id], primaryTagId: timedRowTag.id, priority: "중간", memo: "", done: routineChecked, createdAt: "", updatedAt: "" };
+  const timedRowDemo: Todo = { id: "gallery-time-row", title: "Laze/Raze 시안 리뷰", date: "2026-11-30", startTime: "15:00", durationMin: 60, tagIds: [timedRowTag.id], primaryTagId: timedRowTag.id, important: false, memo: "", done: routineChecked, createdAt: "", updatedAt: "" };
 
   const demoItems: Array<{ name: string; category: Exclude<GalleryCategory, "전체">; description: string; demo: ReactNode }> = [
     { name: "Button", category: "액션/버튼", description: "주요 동작, 보조 동작, 크기별 버튼", demo: <Stack direction="horizontal" gap={2}><Button label={`저장 ${pressCount}`} variant="primary" onClick={() => setPressCount(pressCount + 1)} /><Button label="보조" variant="secondary" /><Button label="위험 동작" variant="destructive" /></Stack> },
@@ -105,7 +105,7 @@ export function ComponentGallery() {
     { name: "Pagination", category: "네비게이션", description: "페이지 단위 목록 이동", demo: <Pagination page={page} onChange={setPage} totalItems={56} pageSize={10} label="샘플 페이지 이동" size="sm" /> },
     { name: "Collapsible", category: "네비게이션", description: "필요한 내용을 펼치고 접기", demo: <Collapsible trigger={<strong>이번 주 메모 보기</strong>} defaultIsOpen={false}><Text as="p">이번 주에는 꼭 필요한 일부터 차분히 처리해요.</Text></Collapsible> },
 
-    { name: "Badge", category: "데이터/표시", description: "완료 여부나 분류를 짧게 표시", demo: <Stack direction="horizontal" gap={2}><Badge label="미완료" variant="info" /><Badge label="완료" variant="success" /><Badge label="높음" variant="warning" /></Stack> },
+    { name: "Badge", category: "데이터/표시", description: "완료 여부나 분류를 짧게 표시", demo: <Stack direction="horizontal" gap={2}><Badge label="미완료" variant="info" /><Badge label="완료" variant="success" /></Stack> },
     { name: "Token", category: "데이터/표시", description: "분류를 표시하고 제거할 수 있는 토큰", demo: tokenVisible ? <Token label="건강" color="green" onRemove={() => setTokenVisible(false)} /> : <Button label="토큰 다시 보기" size="sm" onClick={() => setTokenVisible(true)} /> },
     { name: "Avatar", category: "데이터/표시", description: "사람이나 팀의 프로필 표시", demo: <Avatar name="민서" size="lg" /> },
     { name: "AvatarGroup", category: "데이터/표시", description: "함께 참여하는 사람을 겹쳐 표시", demo: <AvatarGroup size="md"><Avatar name="민서" /><Avatar name="지우" /><Avatar name="서준" /></AvatarGroup> },
@@ -134,7 +134,7 @@ export function ComponentGallery() {
     { name: "Tooltip", category: "오버레이", description: "컨트롤의 짧은 보조 설명", demo: <Tooltip content="변경 사항은 자동 저장됩니다."><Button label="저장 안내" variant="ghost" /></Tooltip> },
 
     { name: "시간 지정 할일 행", category: "플래너 조합", description: "시각, 대표 태그, 완료 여부를 결합한 할일 행", demo: <TimedTodoRow todo={timedRowDemo} primaryTag={timedRowTag} density="comfortable" variant="gallery" showTime timeLabel="15:00–16:00" onToggleDone={setRoutineChecked} onEdit={() => {}} onDelete={() => {}} /> },
-    { name: "할 일 카드", category: "플래너 조합", description: "할 일 제목과 중요도, 완료 여부를 결합", demo: <Card><section className="planner-demo-todo"><CheckboxInput label="주간 리뷰 초안" value={routineChecked} onChange={setRoutineChecked} /><Badge label="높음" variant="warning" /><Badge label={routineChecked ? "완료" : "미완료"} variant={routineChecked ? "success" : "neutral"} /></section></Card> },
+    { name: "할 일 카드", category: "플래너 조합", description: "중요 표시와 완료 여부를 결합", demo: <Card><section className="planner-demo-todo"><CheckboxInput label="주간 리뷰 초안" value={routineChecked} onChange={setRoutineChecked} /><TodoImportantIcon /><Badge label={routineChecked ? "완료" : "미완료"} variant={routineChecked ? "success" : "neutral"} /></section></Card> },
     { name: "루틴 셀", category: "플래너 조합", description: "요일별 체크 상태를 표시하는 루틴 셀", demo: <section className="routine-cell-demo"><strong>물 2L 마시기</strong><button type="button" className={`routine-grid-cell ${routineChecked ? "checked" : ""}`} aria-label="물 2L 마시기 완료" aria-pressed={routineChecked} onClick={() => setRoutineChecked(!routineChecked)}>{routineChecked ? "✓" : "·"}</button></section> },
     { name: "통계 필", category: "플래너 조합", description: "오늘 완료율과 남은 할일을 나란히 표시", demo: <section className="header-metrics"><p className="stat-pill"><small>완료율</small><strong>64%</strong></p><p className="stat-pill"><small>남은 할일</small><strong>3건</strong></p></section> },
   ];
