@@ -634,8 +634,67 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .routine-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--color-border); }
 .routine-row:last-child { border-bottom: 0; }
 .daily-side .planner-panel { gap: 0.75rem; }
+.daily-side .health-panel { gap: 0.55rem; padding: 0.85rem; }
+.health-kcal-summary { display: flex; min-width: 0; align-items: baseline; gap: 0.35rem; }
+.health-kcal-summary strong { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.health-kcal-summary small { color: var(--color-text-secondary); font-size: 0.7rem; white-space: nowrap; }
+.health-kcal-summary .health-kcal-over { margin-left: auto; color: var(--color-accent); font-weight: 700; }
+.health-kcal-summary .health-kcal-remaining { margin-left: auto; color: var(--planner-accent-secondary); }
+.health-progress { height: 0.45rem; overflow: hidden; border-radius: 999px; background: var(--color-border); }
+.health-progress-fill { height: 100%; border-radius: inherit; background: var(--planner-accent-secondary); transition: width 160ms ease; }
+.health-progress.is-over .health-progress-fill { background: var(--color-accent); }
+.health-meal-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+.health-meal-slot { display: grid; min-width: 0; align-content: start; gap: 0.2rem; padding: 0.4rem; border: 1px solid var(--color-border); border-radius: 0.65rem; }
+.health-meal-heading,
+.health-subheading { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 0.35rem; }
+.health-meal-heading h3,
+.health-subheading h3 { margin: 0; font-size: 0.72rem; }
+.health-subheading-copy { display: flex; min-width: 0; align-items: baseline; gap: 0.35rem; }
+.health-meal-heading small,
+.health-subheading small { color: var(--color-text-secondary); font-size: 0.64rem; white-space: nowrap; }
+.health-entry-list,
+.health-workout-list { display: grid; min-width: 0; gap: 0.1rem; margin: 0; padding: 0; list-style: none; }
+.health-entry-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.15rem; padding: 0.2rem 0; border-bottom: 1px solid var(--color-border); }
+.health-entry-row:last-child { border-bottom: 0; }
+.health-entry-copy { display: grid; min-width: 0; gap: 0.05rem; }
+.health-entry-copy strong { overflow: hidden; font-size: 0.68rem; text-overflow: ellipsis; white-space: nowrap; }
+.health-entry-copy small,
+.health-entry-kcal { color: var(--color-text-secondary); font-size: 0.6rem; white-space: nowrap; }
+.health-entry-kcal { font-variant-numeric: tabular-nums; }
+.health-entry-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 0.05rem; }
+.health-icon-button { display: grid; width: 1.55rem; height: 1.55rem; flex: 0 0 auto; place-items: center; padding: 0.25rem; border: 0; border-radius: 0.4rem; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.health-icon-button:hover { background: var(--color-accent-muted); color: var(--color-text-primary); }
+.health-icon-button svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
+.health-empty-slot { min-height: 2rem; border: 1px dashed var(--color-border); border-radius: 0.45rem; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 0.68rem; cursor: pointer; }
+.health-workouts-section,
+.health-inbody-section { display: grid; min-width: 0; gap: 0.25rem; }
+.health-workout-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.25rem; padding: 0.28rem 0; border-bottom: 1px solid var(--color-border); }
+.health-workout-row:last-child { border-bottom: 0; }
+.health-workout-copy { display: grid; min-width: 0; gap: 0.08rem; }
+.health-workout-copy strong { overflow: hidden; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
+.health-workout-copy small { overflow: hidden; color: var(--color-text-secondary); font-size: 0.62rem; text-overflow: ellipsis; white-space: nowrap; }
+.health-workout-row.is-skipped .health-workout-copy { opacity: 0.62; }
+.health-workout-row.is-skipped .health-workout-copy strong { text-decoration: line-through; }
+.health-status-control { display: flex; min-width: 0; align-items: center; gap: 0.05rem; padding: 0.1rem; border: 1px solid var(--color-border); border-radius: 0.55rem; }
+.health-status-control button { min-height: 1.65rem; padding: 0.2rem 0.3rem; border: 1px solid transparent; border-radius: 0.4rem; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 0.6rem; cursor: pointer; }
+.health-status-control button.is-selected { border-color: var(--planner-accent-secondary); background: var(--planner-accent-secondary); color: var(--color-background-surface); }
+.health-workout-row.is-skipped .health-status-control button.is-selected { border-color: var(--color-border); background: var(--color-border); color: var(--color-text-secondary); }
+.health-empty-message { margin: 0; padding: 0.25rem 0; color: var(--color-text-secondary); font-size: 0.68rem; }
+.health-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
+.health-editor-form .planner-date-field { display: grid; min-width: 0; gap: 0.25rem; color: var(--color-text-primary); font-size: 0.875rem; font-weight: 500; }
+.health-photo-field { display: grid; min-width: 0; gap: 0.5rem; }
+.health-upload-control { position: relative; display: inline-flex; width: fit-content; align-items: center; min-height: 2.15rem; padding: 0.35rem 0.65rem; border: 1px solid var(--color-border); border-radius: 0.5rem; background: var(--color-background-surface); color: var(--color-text-primary); font-size: 0.75rem; cursor: pointer; }
+.health-upload-control input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.health-photo-field > small { color: var(--color-text-secondary); font-size: 0.7rem; }
+.health-photo-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.health-photo-list li { display: grid; min-width: 0; gap: 0.2rem; }
+.health-photo-list img { width: 100%; aspect-ratio: 1; border: 1px solid var(--color-border); border-radius: 0.5rem; object-fit: cover; }
+.health-photo-list small { overflow: hidden; color: var(--color-text-secondary); font-size: 0.65rem; text-overflow: ellipsis; white-space: nowrap; }
+.settings-baseline-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.55rem; max-width: 22rem; }
+.settings-baseline-error { grid-column: 1 / -1; margin: 0; color: var(--color-warning); font-size: 0.75rem; }
 @media (min-width: 801px) and (max-height: 900px) {
   .daily-side { gap: 0.5rem; }
+  .daily-side .health-panel { gap: 0.45rem; padding: 0.65rem; }
   .daily-side .routine-panel,
   .daily-side #daily-diary { gap: 0.45rem; padding: 0.7rem; }
   .daily-side .routine-list { gap: 0.2rem; }
@@ -645,6 +704,7 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 }
 @media (min-width: 801px) and (max-height: 820px) {
   .daily-side { gap: 0.3rem; }
+  .daily-side .health-panel { gap: 0.35rem; padding: 0.5rem; }
   .daily-side .routine-panel,
   .daily-side #daily-diary { gap: 0.35rem; padding: 0.55rem; }
   .daily-side .routine-list { gap: 0.1rem; }
@@ -1091,6 +1151,10 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
 .timed-todo-resize:hover { background: color-mix(in srgb, var(--planner-accent-secondary) 24%, transparent); }
 
 @media (max-width: 800px) {
+  .health-workout-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .health-workout-copy { grid-column: 1; grid-row: 1; }
+  .health-status-control { grid-column: 1; grid-row: 2; justify-self: start; }
+  .health-workout-row .health-entry-actions { grid-column: 2; grid-row: 1 / span 2; }
   .mobile-daily-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem; padding: 0.2rem; border: 1px solid var(--color-border); border-radius: 0.75rem; background: var(--color-background-surface); }
   .mobile-daily-toggle button { min-width: 0; min-height: 2.1rem; border: 1px solid transparent; border-radius: 0.55rem; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 0.78rem; font-weight: 600; }
   .mobile-daily-toggle button.is-selected { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); }

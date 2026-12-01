@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type DragEvent, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type SetStateAction } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type Dispatch, type ReactNode, type DragEvent, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -11,11 +11,13 @@ import { formatDate, isoWeekKey, monthDates, monthLabel, nowKst, timeMinutes, to
 import { TagChip } from "./TagChip";
 import { TimedTodoRow, timeRange } from "./TimedTodoRow";
 import type { usePlanner } from "./App";
-import { TAG_COLOR_TOKENS, type PlannerState, type Priority, type Tag, type Todo } from "./types";
+import { TAG_COLOR_TOKENS, type HealthPhoto, type HealthRecord, type InBody, type Meal, type PlannerState, type Priority, type Tag, type Todo, type Workout } from "./types";
 
 type Actions = Pick<ReturnType<typeof usePlanner>,
   "updatePrefs" | "addTodo" | "patchTodo" | "deleteTodo" | "addTag" |
-  "addRoutine" | "toggleRoutine" | "deleteRoutine" | "saveNote"
+  "addRoutine" | "toggleRoutine" | "deleteRoutine" | "saveNote" |
+  "addMeal" | "patchMeal" | "deleteMeal" | "addWorkout" | "patchWorkout" | "deleteWorkout" |
+  "addInBody" | "patchInBody" | "deleteInBody" | "uploadHealthPhoto"
 >;
 
 let draggingTodoId: string | null = null;
@@ -56,9 +58,9 @@ function minutesToTime(total: number) {
   return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
 }
 
-function Panel({ title, eyebrow, children, className = "", id, onAdd, onDragEnter, onDragOver, onDragLeave, onDrop }: { title: string; eyebrow?: string; children: ReactNode; className?: string; id?: string; onAdd?: () => void; onDragEnter?: (event: DragEvent<HTMLElement>) => void; onDragOver?: (event: DragEvent<HTMLElement>) => void; onDragLeave?: (event: DragEvent<HTMLElement>) => void; onDrop?: (event: DragEvent<HTMLElement>) => void }) {
+function Panel({ title, eyebrow, children, className = "", id, onAdd, addLabel = "+ 추가", onDragEnter, onDragOver, onDragLeave, onDrop }: { title: string; eyebrow?: string; children: ReactNode; className?: string; id?: string; onAdd?: () => void; addLabel?: string; onDragEnter?: (event: DragEvent<HTMLElement>) => void; onDragOver?: (event: DragEvent<HTMLElement>) => void; onDragLeave?: (event: DragEvent<HTMLElement>) => void; onDrop?: (event: DragEvent<HTMLElement>) => void }) {
   return <Card><section id={id} className={"planner-panel " + className} onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
-    <header className="panel-heading"><section className="panel-heading-copy">{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2></section>{onAdd && <Button label="+ 추가" size="sm" variant="secondary" onClick={onAdd} />}</header>
+    <header className="panel-heading"><section className="panel-heading-copy">{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2></section>{onAdd && <Button label={addLabel} size="sm" variant="secondary" onClick={onAdd} />}</header>
     {children}
   </section></Card>;
 }
@@ -490,6 +492,150 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
   </Panel>;
 }
 
+type HealthKind = "meal" | "workout" | "inbody";
+const mealTypes: Meal["mealType"][] = ["아침", "점심", "저녁", "간식"];
+const workoutStatuses: Workout["status"][] = ["예정", "완료", "스킵"];
+
+function HealthRecordEditor({ date, initialKind, record, actions, onClose }: { date: string; initialKind: HealthKind; record?: HealthRecord; actions: Actions; onClose: () => void }) {
+  const [kind, setKind] = useState(initialKind);
+  const [recordDate, setRecordDate] = useState(record?.date ?? date);
+  const [time, setTime] = useState(record?.time ?? "");
+  const [title, setTitle] = useState(record?.title ?? "");
+  const [content, setContent] = useState(record?.content ?? "");
+  const [comment, setComment] = useState(record?.comment ?? "");
+  const [photos, setPhotos] = useState<HealthPhoto[]>(record?.photos ?? []);
+  const [mealType, setMealType] = useState<Meal["mealType"]>((record as Meal | undefined)?.mealType ?? "아침");
+  const [kcal, setKcal] = useState((record as Meal | undefined)?.kcal == null ? "" : String((record as Meal).kcal));
+  const [status, setStatus] = useState<Workout["status"]>((record as Workout | undefined)?.status ?? "예정");
+  const [workoutKind, setWorkoutKind] = useState<Workout["workoutKind"]>((record as Workout | undefined)?.workoutKind ?? "와드");
+  const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  const uploadPhotos = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    if (!files.length) return;
+    setUploading(true);
+    const uploaded = await Promise.all(files.map((file) => actions.uploadHealthPhoto(file)));
+    setPhotos((current) => [...current, ...uploaded.filter((photo): photo is HealthPhoto => Boolean(photo))]);
+    setUploading(false);
+  };
+
+  const save = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const calorieValue = kcal.trim() ? Number(kcal) : null;
+    if (kind === "meal" && calorieValue !== null && (!Number.isInteger(calorieValue) || calorieValue < 0 || calorieValue > 5000)) return;
+    setBusy(true);
+    const common = {
+      date: recordDate,
+      time: time || null,
+      title: title.trim(),
+      content,
+      comment,
+      photos,
+      externalId: record?.externalId ?? null,
+      source: record?.source ?? "ui",
+    };
+    let saved: HealthRecord | null;
+    if (kind === "meal") {
+      const fields: Partial<Meal> = { ...common, mealType, kcal: calorieValue };
+      saved = record ? await actions.patchMeal(record.id, fields) : await actions.addMeal(fields);
+    } else if (kind === "workout") {
+      const fields: Partial<Workout> = { ...common, status, workoutKind };
+      saved = record ? await actions.patchWorkout(record.id, fields) : await actions.addWorkout(fields);
+    } else {
+      const fields: Partial<InBody> = { ...common, metrics: (record as InBody | undefined)?.metrics ?? null };
+      saved = record ? await actions.patchInBody(record.id, fields) : await actions.addInBody(fields);
+    }
+    setBusy(false);
+    if (saved) onClose();
+  };
+
+  return <Dialog isOpen aria-label="건강 기록 편집" onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
+    <section className="editor-dialog-content">
+      <header className="dialog-heading"><h2>{record ? "건강 기록 수정" : "건강 기록 추가"}</h2><Button label="닫기" variant="ghost" onClick={onClose} /></header>
+      <form className="editor-form health-editor-form" onSubmit={(event) => void save(event)}>
+        <label className="planner-date-field">종류<select className="planner-date-control" value={kind} disabled={Boolean(record)} onChange={(event) => setKind(event.currentTarget.value as HealthKind)}><option value="meal">식단</option><option value="workout">운동</option><option value="inbody">인바디</option></select></label>
+        <section className="health-editor-grid">
+          <label className="planner-date-field">날짜<input className="planner-date-control" type="date" value={recordDate} required onChange={(event) => setRecordDate(event.currentTarget.value)} /></label>
+          <label className="planner-date-field">시간<input className="planner-date-control" type="time" value={time} onChange={(event) => setTime(event.currentTarget.value)} /></label>
+        </section>
+        {kind === "meal" && <section className="health-editor-grid">
+          <label className="planner-date-field">끼니<select className="planner-date-control" value={mealType} onChange={(event) => setMealType(event.currentTarget.value as Meal["mealType"])}>{mealTypes.map((value) => <option key={value}>{value}</option>)}</select></label>
+          <label className="planner-date-field">kcal<input className="planner-date-control" type="number" min={0} max={5000} step={1} value={kcal} onChange={(event) => setKcal(event.currentTarget.value)} /></label>
+        </section>}
+        {kind === "workout" && <section className="health-editor-grid">
+          <label className="planner-date-field">상태<select className="planner-date-control" value={status} onChange={(event) => setStatus(event.currentTarget.value as Workout["status"])}>{workoutStatuses.map((value) => <option key={value}>{value}</option>)}</select></label>
+          <label className="planner-date-field">운동 종류<select className="planner-date-control" value={workoutKind} onChange={(event) => setWorkoutKind(event.currentTarget.value as Workout["workoutKind"])}><option>와드</option><option>기타</option></select></label>
+        </section>}
+        <TextInput label="제목" value={title} onChange={setTitle} isRequired />
+        <TextArea label="내용" value={content} onChange={setContent} rows={3} />
+        <TextArea label="코멘트" value={comment} onChange={setComment} rows={2} />
+        <section className="health-photo-field">
+          <label className="health-upload-control">사진 추가<input aria-label="사진 업로드" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => void uploadPhotos(event)} /></label>
+          {uploading && <small>사진 업로드 중</small>}
+          {photos.length > 0 && <ul className="health-photo-list">{photos.map((photo) => <li key={photo.id}><img src={photo.url} alt={photo.name} /><small>{photo.name}</small></li>)}</ul>}
+        </section>
+        <footer className="dialog-actions"><Button label="취소" type="button" variant="ghost" onClick={onClose} /><Button label="저장" type="submit" variant="primary" isDisabled={busy || uploading || !title.trim()} /></footer>
+      </form>
+    </section>
+  </Dialog>;
+}
+
+function HealthIconButton({ label, kind, onClick }: { label: string; kind: "edit" | "delete"; onClick: () => void }) {
+  return <button type="button" className="health-icon-button" aria-label={label} onClick={onClick}>
+    {kind === "edit" ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L20 7.5 16.5 4 4 16.5Z" /><path d="m14.8 5.7 3.5 3.5" /></svg> : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5" /></svg>}
+  </button>;
+}
+
+function HealthSection({ data, actions, date }: { data: PlannerState; actions: Actions; date: string }) {
+  const [editor, setEditor] = useState<{ kind: HealthKind; record?: HealthRecord } | null>(null);
+  const meals = data.meals.filter((meal) => meal.date === date);
+  const workouts = data.workouts.filter((workout) => workout.date === date).sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+  const inbody = data.inbody.filter((record) => record.date === date);
+  const totalKcal = meals.reduce((sum, meal) => sum + (meal.kcal ?? 0), 0);
+  const baseline = data.prefs.kcalBaseline ?? 2200;
+  const progress = Math.min(100, (totalKcal / baseline) * 100);
+
+  return <>
+    <Panel title="오늘 건강" className="health-panel" id="daily-health" addLabel="+ 기록" onAdd={() => setEditor({ kind: "meal" })}>
+      <section className="health-kcal-summary"><strong>{totalKcal.toLocaleString("ko-KR")}</strong><small>/ {baseline.toLocaleString("ko-KR")} kcal</small><small className={totalKcal > baseline ? "health-kcal-over" : "health-kcal-remaining"}>{totalKcal > baseline ? `+${(totalKcal - baseline).toLocaleString("ko-KR")} 초과` : `남은 ${(baseline - totalKcal).toLocaleString("ko-KR")}`}</small></section>
+      <section className={`health-progress${totalKcal > baseline ? " is-over" : ""}`} role="progressbar" aria-label="오늘 kcal 진행률" aria-valuemin={0} aria-valuemax={baseline} aria-valuenow={Math.min(totalKcal, baseline)} aria-valuetext={`${totalKcal} / ${baseline} kcal`}><section className="health-progress-fill" style={{ width: `${progress}%` }} /></section>
+      <ul className="health-meal-grid">{mealTypes.map((mealType) => {
+        const entries = meals.filter((meal) => meal.mealType === mealType).sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+        const subtotal = entries.reduce((sum, meal) => sum + (meal.kcal ?? 0), 0);
+        return <li className="health-meal-slot" key={mealType}>
+          <header className="health-meal-heading"><h3>{mealType}{entries.length > 1 ? ` ×${entries.length}` : ""}</h3>{entries.length > 0 && <small>{subtotal.toLocaleString("ko-KR")} kcal</small>}</header>
+          {entries.length ? <ul className="health-entry-list">{entries.map((meal) => <li className="health-entry-row" key={meal.id}>
+            <section className="health-entry-copy"><strong>{meal.title}</strong>{meal.time && <small>{meal.time}</small>}</section>
+            <small className="health-entry-kcal">{meal.kcal == null ? "—" : `${meal.kcal.toLocaleString("ko-KR")} kcal`}</small>
+            <section className="health-entry-actions"><HealthIconButton label={`${meal.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "meal", record: meal })} /><HealthIconButton label={`${meal.title} 삭제`} kind="delete" onClick={() => void actions.deleteMeal(meal.id)} /></section>
+          </li>)}</ul> : <button type="button" className="health-empty-slot" onClick={() => setEditor({ kind: "meal" })}>+ 기록</button>}
+        </li>;
+      })}</ul>
+      <section className="health-workouts-section">
+        <header className="health-subheading"><section className="health-subheading-copy"><h3>운동</h3>{workouts.length > 0 && <small>{workouts.length}건</small>}</section><Button label="+ 운동" size="sm" variant="secondary" onClick={() => setEditor({ kind: "workout" })} /></header>
+        {workouts.length ? <ul className="health-workout-list">{workouts.map((workout) => <li className={`health-workout-row${workout.status === "스킵" ? " is-skipped" : ""}`} key={workout.id}>
+          <section className="health-workout-copy"><strong>{workout.title}</strong><small>{[workout.time, workout.workoutKind].filter(Boolean).join(" · ")}</small></section>
+          <section className="health-status-control" aria-label={`${workout.title} 상태`}>
+            {workoutStatuses.map((status) => <button type="button" key={status} aria-pressed={workout.status === status} className={workout.status === status ? "is-selected" : ""} onClick={() => void actions.patchWorkout(workout.id, { status })}>{status}</button>)}
+          </section>
+          <section className="health-entry-actions"><HealthIconButton label={`${workout.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "workout", record: workout })} /><HealthIconButton label={`${workout.title} 삭제`} kind="delete" onClick={() => void actions.deleteWorkout(workout.id)} /></section>
+        </li>)}</ul> : <p className="health-empty-message">아직 운동 기록이 없습니다.</p>}
+      </section>
+      {inbody.length > 0 && <section className="health-inbody-section">
+        <header className="health-subheading"><h3>인바디</h3></header>
+        <ul className="health-entry-list">{inbody.map((record) => <li className="health-entry-row" key={record.id}>
+          <section className="health-entry-copy"><strong>{record.title}</strong>{record.content && <small>{record.content}</small>}</section>
+          <section className="health-entry-actions"><HealthIconButton label={`${record.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "inbody", record })} /><HealthIconButton label={`${record.title} 삭제`} kind="delete" onClick={() => void actions.deleteInBody(record.id)} /></section>
+        </li>)}</ul>
+      </section>}
+    </Panel>
+    {editor && <HealthRecordEditor date={date} initialKind={editor.kind} record={editor.record} actions={actions} onClose={() => setEditor(null)} />}
+  </>;
+}
+
 function RoutineChecklist({ data, actions, date, title = "오늘 루틴" }: { data: PlannerState; actions: Actions; date: string; title?: string }) {
   const [name, setName] = useState("");
   return <Panel title={title} eyebrow={formatDate(date)} className="routine-panel" id="daily-routines">
@@ -555,8 +701,9 @@ export function DailyView({ data, actions }: { data: PlannerState; actions: Acti
       <button type="button" className={mobileMode === "list" ? "is-selected" : ""} aria-pressed={mobileMode === "list"} onClick={() => setMobileMode("list")}>목록</button>
       <button type="button" className={mobileMode === "timeline" ? "is-selected" : ""} aria-pressed={mobileMode === "timeline"} onClick={() => setMobileMode("timeline")}>시간표</button>
     </nav>
-    <nav className="daily-jump-bar" aria-label="할일 · 루틴 · 일기">
+    <nav className="daily-jump-bar" aria-label="할일 · 건강 · 루틴 · 일기">
       <button type="button" aria-controls="daily-todos" onClick={() => jumpTo("daily-todos")}>할일</button>
+      <button type="button" aria-controls="daily-health" onClick={() => jumpTo("daily-health")}>건강</button>
       <button type="button" aria-controls="daily-routines" onClick={() => jumpTo("daily-routines")}>루틴</button>
       <button type="button" aria-controls="daily-diary" onClick={() => jumpTo("daily-diary")}>일기</button>
     </nav>
@@ -564,6 +711,7 @@ export function DailyView({ data, actions }: { data: PlannerState; actions: Acti
       <Timeline data={data} actions={actions} date={date} dragDraft={dragDraft} setDragDraft={setDragDraft} />
       <section className="daily-side" ref={dailySideRef}>
         <TodoSection data={data} actions={actions} date={date} includeTimed={isMobile && mobileMode === "list"} onTodoDragEnd={clearDragDraft} />
+        <HealthSection data={data} actions={actions} date={date} />
         <RoutineChecklist data={data} actions={actions} date={date} />
         <Diary data={data} actions={actions} date={date} />
       </section>
