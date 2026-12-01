@@ -83,6 +83,16 @@ export interface HealthWeek {
   updatedAt: string | null;
 }
 
+export interface HealthOverview {
+  week: string;
+  baseline: number;
+  days: { date: string; kcal: number; meals: number }[];
+  meals: Meal[];
+  workouts: Workout[];
+  inbody: InBody[];
+  healthWeek: HealthWeek;
+}
+
 export interface PlannerState {
   schemaVersion: number;
   todos: Todo[];
@@ -97,7 +107,7 @@ export interface PlannerState {
   weeklyNotes: Record<string, Note>;
   prefs: {
     theme: "laze" | "raze";
-    view: "daily" | "weekly" | "monthly" | "components";
+    view: "daily" | "weekly" | "monthly" | "health" | "components";
     todoView: "list" | "board";
     date: string;
     kcalBaseline: number;

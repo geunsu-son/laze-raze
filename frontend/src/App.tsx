@@ -6,14 +6,14 @@ import { Dialog } from "@astryxdesign/core/Dialog";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { formatDate, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, todayKst } from "./dates";
+import { formatDate, isoWeekKey, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, todayKst, weekDates } from "./dates";
 import { ComponentGallery } from "./ComponentGallery";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
-import { DailyView, MonthlyView, WeeklyView } from "./PlannerViews";
+import { DailyView, HealthView, MonthlyView, WeeklyView } from "./PlannerViews";
 import { RAZE_PRESETS, resolveRazePalette, type RazeColorOverrides } from "./razePalettes";
 import { TagChip } from "./TagChip";
 import { TAG_COLOR_PALETTES } from "./tagPalettes";
-import { TAG_COLOR_TOKENS, type HealthPhoto, type HealthRecord, type InBody, type Meal, type PlannerState, type Tag, type TagColor, type Todo, type Workout } from "./types";
+import { TAG_COLOR_TOKENS, type HealthPhoto, type HealthRecord, type HealthWeek, type InBody, type Meal, type PlannerState, type Tag, type TagColor, type Todo, type Workout } from "./types";
 
 type View = PlannerState["prefs"]["view"];
 
@@ -251,6 +251,20 @@ export function usePlanner() {
     }, 350));
   };
 
+  const saveHealthWeek = async (week: string, fields: Pick<HealthWeek, "summary" | "comment">) => {
+    try {
+      const record = await queuedRequest<HealthWeek>(`/api/health-weeks/${week}`, { method: "PUT", body: JSON.stringify(fields) });
+      setData((previous) => previous ? { ...previous, healthWeeks: { ...previous.healthWeeks, [week]: record } } : previous);
+      setError("");
+      setSaveStatus("저장됨");
+      return record;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "주간 건강 요약을 저장하지 못했습니다.");
+      setSaveStatus("저장 실패");
+      return null;
+    }
+  };
+
   const saveHealthRecord = async <T extends HealthRecord>(collection: "meals" | "workouts" | "inbody", id: string | null, method: "POST" | "PATCH", fields: Partial<T>) => {
     try {
       const path = id ? `/api/${collection}/${encodeURIComponent(id)}` : `/api/${collection}`;
@@ -324,6 +338,7 @@ export function usePlanner() {
     toggleRoutine,
     deleteRoutine,
     saveNote,
+    saveHealthWeek,
     addMeal: (fields: Partial<Meal>) => saveHealthRecord<Meal>("meals", null, "POST", fields),
     patchMeal: (id: string, fields: Partial<Meal>) => saveHealthRecord<Meal>("meals", id, "PATCH", fields),
     deleteMeal: (id: string) => removeHealthRecord("meals", id),
@@ -361,8 +376,9 @@ function Header({
   const hidePetals = data.prefs.theme === "raze";
   const prevNext = (direction: -1 | 1) => {
     if (data.prefs.view === "monthly") onPrefs({ date: shiftMonth(date, direction) });
-    else onPrefs({ date: shiftDate(date, direction * (data.prefs.view === "weekly" ? 7 : 1)) });
+    else onPrefs({ date: shiftDate(date, direction * (["weekly", "health"].includes(data.prefs.view) ? 7 : 1)) });
   };
+  const healthWeek = data.prefs.view === "health" ? weekDates(date) : null;
 
   return (
     <header className="topbar">
@@ -371,9 +387,9 @@ function Header({
           <a className="brand" href="#" onClick={(event) => { event.preventDefault(); onPrefs({ view: "daily" }); }}>Laze/Raze</a>
           <nav className="date-navigation" aria-label="날짜 탐색">
             <Button label="‹" aria-label="이전 날짜" variant="ghost" size="sm" onClick={() => prevNext(-1)} />
-            <label className="date-label-picker"><time className="date-label" dateTime={date}>{formatDate(date, true)}</time><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
+            <label className="date-label-picker"><time className="date-label" dateTime={date}>{healthWeek ? isoWeekKey(date) : formatDate(date, true)}</time><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
             <Button label="›" aria-label="다음 날짜" variant="ghost" size="sm" onClick={() => prevNext(1)} />
-            <Button label="오늘" size="sm" onClick={() => onPrefs({ date: today })} />
+            <Button label={healthWeek ? "이번 주" : "오늘"} size="sm" onClick={() => onPrefs({ date: today })} />
           </nav>
         </div>
         <div className="desktop-view-tabs">
@@ -385,20 +401,20 @@ function Header({
             <Tab value="daily" label="일간" />
             <Tab value="weekly" label="주간" />
             <Tab value="monthly" label="월간" />
+            <Tab value="health" label="건강" />
             <Tab value="components" label="컴포넌트" />
           </TabList>
         </div>
         <nav className="mobile-view-nav" aria-label="보기 전환">
-          {(["daily", "weekly", "monthly"] as const).map((view) => {
-            const label = view === "daily" ? "일간" : view === "weekly" ? "주간" : "월간";
+          {([ ["daily", "☀", "일간"], ["weekly", "▦", "주간"], ["monthly", "◫", "월간"], ["health", "♥", "건강"] ] as const).map(([view, icon, label]) => {
             const isSelected = data.prefs.view === view;
             return (
               <button type="button" key={view} className={isSelected ? "is-selected" : ""} aria-pressed={isSelected} onClick={() => onPrefs({ view })}>
-                {label}
+                <small aria-hidden="true">{icon}</small>{label}
               </button>
             );
           })}
-          <button type="button" className={settingsOpen ? "is-selected" : ""} aria-label="설정" aria-haspopup="dialog" aria-expanded={settingsOpen} aria-pressed={settingsOpen} onClick={onOpenSettings}>설정</button>
+          <button type="button" className={settingsOpen ? "is-selected" : ""} aria-label="설정" aria-haspopup="dialog" aria-expanded={settingsOpen} aria-pressed={settingsOpen} onClick={onOpenSettings}><small aria-hidden="true">⚙</small>설정</button>
         </nav>
         <section className="header-metrics" aria-label="오늘 요약">
           <p className="stat-pill"><small>완료율</small><strong>{completion}%</strong></p>
@@ -699,6 +715,7 @@ export default function App() {
     daily: <DailyView data={data} actions={planner} />,
     weekly: <WeeklyView data={data} actions={planner} />,
     monthly: <MonthlyView data={data} actions={planner} />,
+    health: <HealthView data={data} actions={planner} />,
     components: <ComponentGallery />,
   };
 

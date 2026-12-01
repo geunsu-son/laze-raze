@@ -680,6 +680,59 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .health-status-control button.is-selected { border-color: var(--planner-accent-secondary); background: var(--planner-accent-secondary); color: var(--color-background-surface); }
 .health-workout-row.is-skipped .health-status-control button.is-selected { border-color: var(--color-border); background: var(--color-border); color: var(--color-text-secondary); }
 .health-empty-message { margin: 0; padding: 0.25rem 0; color: var(--color-text-secondary); font-size: 0.68rem; }
+.health-day-markers { display: inline-flex; width: auto; min-height: 0.5rem; align-items: center; gap: 0.2rem; margin: 0; color: var(--color-text-secondary); font-style: normal; vertical-align: middle; }
+.health-marker { display: inline-block; width: 0.38rem; height: 0.38rem; flex: 0 0 0.38rem; border-radius: 50%; background: var(--planner-accent-secondary); font-style: normal; }
+.health-marker.is-meal.is-over { background: var(--color-accent); }
+.health-marker.is-workout-done { width: auto; height: auto; flex-basis: auto; background: transparent; color: var(--color-success); }
+.health-marker.is-workout-done::after { content: "✓"; font-size: 0.62rem; font-weight: 800; line-height: 1; }
+.health-marker.is-workout-planned { border: 1px solid var(--color-text-secondary); background: transparent; }
+.health-marker.is-inbody { width: auto; height: auto; flex-basis: auto; background: transparent; color: var(--color-text-accent); }
+.health-marker.is-inbody::after { content: "IB"; font-size: 0.48rem; font-weight: 800; line-height: 1; }
+.health-page-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.95fr); align-items: start; gap: 1rem; }
+.health-page-main,
+.health-page-aside { display: grid; min-width: 0; align-content: start; gap: 1rem; }
+.health-weekly-kcal,
+.health-week-summary,
+.health-week-inbody { min-width: 0; }
+.health-kcal-chart { display: grid; min-width: 0; gap: 0.35rem; }
+.health-chart-values,
+.health-chart-weekdays,
+.health-chart-bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.35rem; }
+.health-chart-values strong { min-width: 0; overflow: hidden; color: var(--color-text-secondary); font-size: 0.68rem; font-variant-numeric: tabular-nums; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.health-chart-values strong.is-over { color: var(--color-accent); }
+.health-chart-plot { position: relative; height: 12rem; border-bottom: 1px solid var(--color-border); }
+.health-chart-bars { position: relative; height: 100%; align-items: stretch; }
+.health-chart-baseline { position: absolute; z-index: 2; right: 0; bottom: var(--health-baseline-position); left: 0; border-top: 1px dashed var(--color-text-secondary); pointer-events: none; }
+.health-chart-day { position: relative; display: flex; min-width: 0; height: 100%; align-items: flex-end; justify-content: center; padding: 0; border: 1px solid transparent; border-radius: 0.4rem 0.4rem 0 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.health-chart-day:hover,
+.health-chart-day.is-selected { border-color: var(--color-border); background: var(--color-background-muted); }
+.health-chart-bar { z-index: 1; display: block; width: min(68%, 2.6rem); align-self: end; border-radius: 0.35rem 0.35rem 0 0; background: var(--planner-accent-secondary); transition: height 160ms ease; }
+.health-chart-day.is-over .health-chart-bar { background: var(--color-accent); }
+.health-chart-baseline-label { margin: 0; color: var(--color-text-secondary); font-size: 0.68rem; text-align: right; }
+.health-chart-weekdays { color: var(--color-text-secondary); font-size: 0.72rem; text-align: center; }
+.health-chart-legend { display: flex; align-items: center; gap: 0.3rem; color: var(--color-text-secondary); font-size: 0.65rem; }
+.health-legend-swatch { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--planner-accent-secondary); }
+.health-legend-swatch.is-over { margin-left: 0.45rem; background: var(--color-accent); }
+.health-expanded-meals { display: grid; min-width: 0; gap: 0.3rem; padding-top: 0.55rem; border-top: 1px solid var(--color-border); }
+.health-expanded-meals .health-subheading h3 { font-size: 0.8rem; }
+.health-workout-days { display: grid; gap: 0.8rem; }
+.health-workout-day { display: grid; min-width: 0; gap: 0.25rem; }
+.health-workout-day + .health-workout-day { padding-top: 0.55rem; border-top: 1px solid var(--color-border); }
+.health-workout-day .health-subheading h3 { font-size: 0.78rem; }
+.health-summary-form { display: grid; gap: 0.6rem; }
+.health-summary-form > button { justify-self: end; }
+.health-inbody-timeline { display: grid; gap: 0.35rem; }
+.health-inbody-entry { display: grid; min-width: 0; gap: 0.18rem; padding: 0.55rem 0.6rem; border: 1px solid var(--color-border); border-radius: 0.65rem; }
+.health-inbody-entry.is-latest { border-color: var(--color-accent); background: var(--color-background-muted); }
+.health-inbody-entry > strong { font-size: 0.82rem; }
+.health-inbody-entry > p { overflow-wrap: anywhere; color: var(--color-text-secondary); font-size: 0.72rem; }
+.health-inbody-entry > small,
+.health-inbody-entry-heading small { color: var(--color-text-secondary); font-size: 0.65rem; }
+.health-inbody-entry-heading,
+.health-inbody-entry-heading > section { display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; }
+.health-inbody-entry-heading > section:first-child { justify-content: flex-start; flex-wrap: wrap; }
+.health-latest-label { color: var(--color-accent) !important; font-weight: 700; }
+.health-weekly-workouts .health-workout-row { grid-template-columns: minmax(0, 1fr) auto auto; }
 .health-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
 .health-editor-form .planner-date-field { display: grid; min-width: 0; gap: 0.25rem; color: var(--color-text-primary); font-size: 0.875rem; font-weight: 500; }
 .health-photo-field { display: grid; min-width: 0; gap: 0.5rem; }
@@ -941,7 +994,10 @@ html[data-planner-theme="raze"] .calendar-cell.is-selected { border-color: var(-
 .gallery-date-note { margin: 0; font-size: 0.74rem; }
 .component-gallery .view-title > section { min-width: 0; }
 .component-gallery .view-title > :last-child { flex-shrink: 0; white-space: nowrap; }
-.calendar-indicators { display: none; }
+.calendar-indicators { display: flex; align-items: center; gap: 0.25rem; min-height: 0.45rem; margin-top: 0.25rem; }
+.calendar-indicator { width: 0.32rem; height: 0.32rem; flex: 0 0 0.32rem; border-radius: 50%; }
+.calendar-indicator.is-event { background: var(--planner-accent-secondary); }
+.calendar-indicator.is-todo { background: var(--color-success); }
 
 .app-shell { position: relative; z-index: 3; }
 dialog.astryx-dialog { z-index: 40; }
@@ -970,7 +1026,7 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
 }
 
 @media (max-width: 800px) {
-  .topbar { position: relative; }
+  .topbar { position: relative; background: var(--color-background-surface); backdrop-filter: none; }
   .topbar-inner { width: min(100% - 1.25rem, 680px); justify-content: start; gap: 0.5rem; }
   .topbar-primary { display: flex; flex: 1 1 100%; width: 100%; min-width: 0; align-items: center; justify-content: space-between; gap: 0.35rem; }
   .topbar-primary .brand { flex: 0 0 auto; font-size: 1.08rem; }
@@ -987,35 +1043,44 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
   .stat-pill small { font-size: 0.64rem; }
   .stat-pill strong { font-size: 0.76rem; }
   .mobile-view-nav {
+    position: fixed;
+    z-index: 35;
+    right: 0;
+    bottom: 0;
+    left: 0;
     display: grid;
-    order: 3;
-    flex: 1 1 100%;
     width: 100%;
     box-sizing: border-box;
     min-width: 0;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.2rem;
-    padding: 0.25rem;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.1rem;
+    padding: 0.25rem max(0.4rem, env(safe-area-inset-right)) calc(0.25rem + env(safe-area-inset-bottom)) max(0.4rem, env(safe-area-inset-left));
     border: 1px solid var(--color-border);
-    border-radius: 0.85rem;
-    background: color-mix(in srgb, var(--color-background-surface) 94%, transparent);
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: var(--color-background-surface);
   }
   .mobile-view-nav button {
     min-width: 0;
-    min-height: 2.35rem;
-    padding: 0.35rem 0.15rem;
+    display: grid;
+    min-height: 3.25rem;
+    align-content: center;
+    justify-items: center;
+    gap: 0.08rem;
+    padding: 0.2rem 0.1rem;
     border: 1px solid transparent;
     border-radius: 0.6rem;
     background: transparent;
     color: var(--color-text-primary);
     font: inherit;
-    font-size: 0.78rem;
+    font-size: 0.68rem;
     font-weight: 600;
     line-height: 1.1;
     text-align: center;
     white-space: nowrap;
     cursor: pointer;
   }
+  .mobile-view-nav button small { font-size: 0.9rem; line-height: 1; }
   .mobile-view-nav button.is-selected {
     border-color: var(--color-accent);
     background: var(--color-accent);
@@ -1031,6 +1096,11 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
     background: var(--color-accent);
     color: var(--color-on-accent);
   }
+  html[data-planner-theme="laze"] .mobile-view-nav { background: var(--color-background-surface); }
+  .app-shell { padding-bottom: calc(5.4rem + env(safe-area-inset-bottom)); }
+  .health-page-grid { grid-template-columns: minmax(0, 1fr); }
+  .health-page-main,
+  .health-page-aside { gap: 0.75rem; }
   .app-shell { width: min(100% - 1.25rem, 680px); margin-top: 1rem; }
   .daily-grid { grid-template-columns: minmax(0, 1fr); }
   .daily-side { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
@@ -1070,7 +1140,7 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
   .week-day-cell { min-height: 9rem; }
   .month-grid { gap: 0.25rem; }
   .calendar-cell { min-height: 5rem; padding: 0.35rem; }
-  .calendar-cell small { display: none; }
+  .calendar-cell > small:not(.calendar-indicators) { display: none; }
   .calendar-indicators { display: flex; align-items: center; gap: 0.25rem; min-height: 0.4rem; margin-top: 0.3rem; }
   .calendar-indicator { width: 0.32rem; height: 0.32rem; flex: 0 0 0.32rem; border-radius: 50%; }
   .calendar-indicator.is-event { background: var(--planner-accent-secondary); }

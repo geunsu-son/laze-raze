@@ -11,11 +11,12 @@ import { formatDate, isoWeekKey, monthDates, monthLabel, nowKst, timeMinutes, to
 import { TagChip } from "./TagChip";
 import { TimedTodoRow, timeRange } from "./TimedTodoRow";
 import type { usePlanner } from "./App";
-import { TAG_COLOR_TOKENS, type HealthPhoto, type HealthRecord, type InBody, type Meal, type PlannerState, type Priority, type Tag, type Todo, type Workout } from "./types";
+import { TAG_COLOR_TOKENS, type HealthOverview, type HealthPhoto, type HealthRecord, type InBody, type Meal, type PlannerState, type Priority, type Tag, type Todo, type Workout } from "./types";
 
 type Actions = Pick<ReturnType<typeof usePlanner>,
   "updatePrefs" | "addTodo" | "patchTodo" | "deleteTodo" | "addTag" |
   "addRoutine" | "toggleRoutine" | "deleteRoutine" | "saveNote" |
+  "saveHealthWeek" |
   "addMeal" | "patchMeal" | "deleteMeal" | "addWorkout" | "patchWorkout" | "deleteWorkout" |
   "addInBody" | "patchInBody" | "deleteInBody" | "uploadHealthPhoto"
 >;
@@ -636,6 +637,28 @@ function HealthSection({ data, actions, date }: { data: PlannerState; actions: A
   </>;
 }
 
+function HealthMarkers({ data, date }: { data: PlannerState; date: string }) {
+  const meals = data.meals.filter((meal) => meal.date === date);
+  const kcal = meals.reduce((sum, meal) => sum + (meal.kcal ?? 0), 0);
+  const workouts = data.workouts.filter((workout) => workout.date === date);
+  const done = workouts.filter((workout) => workout.status === "완료").length;
+  const planned = workouts.filter((workout) => workout.status === "예정").length;
+  const hasInBody = data.inbody.some((record) => record.date === date);
+  const labels = [
+    meals.length ? `식단 ${meals.length}건, ${kcal.toLocaleString("ko-KR")} kcal` : "",
+    done ? `운동 완료 ${done}건` : "",
+    planned ? `운동 예정 ${planned}건` : "",
+    hasInBody ? "인바디 기록" : "",
+  ].filter(Boolean);
+  if (!labels.length) return null;
+  return <i className="health-day-markers" aria-label={labels.join(", ")}>
+    {meals.length > 0 && <i className={`health-marker is-meal${kcal > (data.prefs.kcalBaseline ?? 2200) ? " is-over" : ""}`} aria-hidden="true" title={`식단 ${kcal.toLocaleString("ko-KR")} kcal`} />}
+    {done > 0 && <i className="health-marker is-workout-done" aria-hidden="true" title="운동 완료" />}
+    {planned > 0 && <i className="health-marker is-workout-planned" aria-hidden="true" title="운동 예정" />}
+    {hasInBody && <i className="health-marker is-inbody" aria-hidden="true" title="인바디" />}
+  </i>;
+}
+
 function RoutineChecklist({ data, actions, date, title = "오늘 루틴" }: { data: PlannerState; actions: Actions; date: string; title?: string }) {
   const [name, setName] = useState("");
   return <Panel title={title} eyebrow={formatDate(date)} className="routine-panel" id="daily-routines">
@@ -750,7 +773,7 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
         const timed = todos.filter((todo) => Boolean(todo.startTime));
         const untimed = todos.filter((todo) => !todo.startTime);
         return <section className={"week-day-cell " + (date === todayKst() ? "is-today " : "") + (date === data.prefs.date ? "is-selected" : "")} key={date}>
-          <button type="button" className="week-day-header" onClick={() => actions.updatePrefs({ date, view: "daily" })}><strong>{weekdays[index]} · {Number(date.slice(8))}</strong></button>
+          <button type="button" className="week-day-header" onClick={() => actions.updatePrefs({ date, view: "daily" })}><strong>{weekdays[index]} · {Number(date.slice(8))}</strong><HealthMarkers data={data} date={date} /></button>
           <section className="week-day-content">
             {todos.length ? <>
               {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime showPriority={false} className="is-timed" />)}</section>}
@@ -776,6 +799,7 @@ function MonthDayDialog({ data, actions, date, onClose }: { data: PlannerState; 
       <section className="month-dialog-body">
         <section className="dialog-section"><h3>할일</h3>{todos.length ? todos.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} />) : <p className="empty-copy">할 일이 없습니다.</p>}</section>
         <section className="dialog-section"><h3>루틴</h3>{data.routines.length ? data.routines.map((routine) => <CheckboxInput key={routine.id} label={routine.name} value={Boolean(data.routineLogs[date]?.[routine.id])} onChange={() => actions.toggleRoutine(routine.id, date)} />) : <p className="empty-copy">등록된 루틴이 없습니다.</p>}</section>
+        <HealthSection data={data} actions={actions} date={date} />
         <TextArea label="자유일기" value={data.diaries[date]?.text ?? ""} onChange={(text) => actions.saveNote("diary", date, text)} rows={5} />
       </section>
     </section>}
@@ -796,7 +820,7 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
         const todos = dayTodos(data, date);
         return <button className={"calendar-cell " + (inside ? "" : "outside-month ") + (date === todayKst() ? "is-today " : "") + (date === data.prefs.date ? "is-selected" : "")} type="button" key={date} onClick={() => setSelectedDay(date)} aria-label={formatDate(date) + " 상세 보기" + (todos.length ? ", 할일 " + todos.length + "개" : "")}>
           <strong>{Number(date.slice(8))}</strong>
-          {todos.length > 0 && <span className="calendar-indicators" aria-hidden="true"><span className="calendar-indicator is-todo" /></span>}
+          {(todos.length > 0 || data.meals.some((meal) => meal.date === date) || data.workouts.some((workout) => workout.date === date && workout.status !== "스킵") || data.inbody.some((record) => record.date === date)) && <small className="calendar-indicators" aria-label="건강 기록 마커">{todos.length > 0 && <i className="calendar-indicator is-todo" aria-label={`${todos.length}개 할일`} />}<HealthMarkers data={data} date={date} /></small>}
           {todos.length > 0 && <small>{todos.length} 할일</small>}
           {todos.slice(0, 2).map((todo) => <small className="calendar-item" key={todo.id}>{todo.startTime ? timeRange(todo) + " " : ""}{todo.title}</small>)}
         </button>;
@@ -804,5 +828,128 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
     </section></Card>
     <Collapsible trigger={<strong>월간 루틴 그리드</strong>} defaultIsOpen={false}><RoutineGrid data={data} actions={actions} dates={routineDates} title="월간 루틴 달성" /></Collapsible>
     <MonthDayDialog data={data} actions={actions} date={selectedDay} onClose={() => setSelectedDay(null)} />
+  </section>;
+}
+
+function HealthOverviewChart({ overview, data, expandedDay, onToggleDay, onAddMeal, onEditMeal, onDeleteMeal }: {
+  overview: HealthOverview;
+  data: PlannerState;
+  expandedDay: string | null;
+  onToggleDay: (date: string) => void;
+  onAddMeal: (date: string) => void;
+  onEditMeal: (meal: Meal) => void;
+  onDeleteMeal: (id: string) => void;
+}) {
+  const baseline = overview.baseline;
+  const maxKcal = Math.max(baseline, ...overview.days.map((day) => day.kcal));
+  const chartMax = maxKcal * 1.18;
+  const baselinePosition = `${(baseline / chartMax) * 100}%`;
+  return <>
+    {overview.days.every((day) => day.meals === 0) && <p className="health-empty-message">이번 주 식단 기록이 없습니다.</p>}
+    <section className="health-kcal-chart" aria-label={`요일별 kcal, 기준선 ${baseline} kcal`}>
+      <section className="health-chart-values" aria-hidden="true">{overview.days.map((day) => <strong className={day.kcal > baseline ? "is-over" : ""} key={day.date}>{day.kcal.toLocaleString("ko-KR")}</strong>)}</section>
+      <section className="health-chart-plot" style={{ "--health-baseline-position": baselinePosition } as CSSProperties}>
+        <i className="health-chart-baseline" aria-hidden="true" />
+        <section className="health-chart-bars">{overview.days.map((day, index) => {
+          const height = Math.max(day.kcal > 0 ? 3 : 0, (day.kcal / chartMax) * 100);
+          return <button type="button" key={day.date} className={`health-chart-day${day.kcal > baseline ? " is-over" : ""}${expandedDay === day.date ? " is-selected" : ""}`} aria-label={`${weekdays[index]}요일 ${day.kcal.toLocaleString("ko-KR")} kcal, 식단 ${day.meals}건`} aria-expanded={expandedDay === day.date} onClick={() => onToggleDay(day.date)}>
+            <i className="health-chart-bar" style={{ height: `${height}%` }} />
+          </button>;
+        })}</section>
+      </section>
+      <section className="health-chart-weekdays" aria-hidden="true">{weekdays.map((day) => <small key={day}>{day}</small>)}</section>
+      <p className="health-chart-baseline-label">기준선 {baseline.toLocaleString("ko-KR")} kcal</p>
+    </section>
+    {expandedDay && <section className="health-expanded-meals">
+      <header className="health-subheading"><h3>{formatDate(expandedDay, true)} 식단</h3><Button label="+ 식단" size="sm" variant="secondary" onClick={() => onAddMeal(expandedDay)} /></header>
+      {data.meals.filter((meal) => meal.date === expandedDay).length ? <ul className="health-entry-list">{data.meals.filter((meal) => meal.date === expandedDay).sort((a, b) => (a.time ?? "").localeCompare(b.time ?? "")).map((meal) => <li className="health-entry-row" key={meal.id}>
+        <section className="health-entry-copy"><strong>{meal.title}</strong><small>{[meal.time, meal.mealType].filter(Boolean).join(" · ")}</small></section>
+        <small className="health-entry-kcal">{meal.kcal == null ? "—" : `${meal.kcal.toLocaleString("ko-KR")} kcal`}</small>
+        <section className="health-entry-actions"><HealthIconButton label={`${meal.title} 수정`} kind="edit" onClick={() => onEditMeal(meal)} /><HealthIconButton label={`${meal.title} 삭제`} kind="delete" onClick={() => onDeleteMeal(meal.id)} /></section>
+      </li>)}</ul> : <p className="health-empty-message">이 날짜의 식단 기록이 없습니다.</p>}
+    </section>}
+  </>;
+}
+
+export function HealthView({ data, actions }: { data: PlannerState; actions: Actions }) {
+  const week = isoWeekKey(data.prefs.date);
+  const dates = useMemo(() => weekDates(data.prefs.date), [data.prefs.date]);
+  const [overview, setOverview] = useState<HealthOverview | null>(null);
+  const [overviewError, setOverviewError] = useState("");
+  const [expandedDay, setExpandedDay] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{ kind: HealthKind; date: string; record?: HealthRecord } | null>(null);
+  const [summaryDraft, setSummaryDraft] = useState<{ week: string; summary: string; comment: string }>({ week: "", summary: "", comment: "" });
+  const [savingWeek, setSavingWeek] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setOverview(null);
+    setOverviewError("");
+    setExpandedDay(null);
+    void fetch(`/api/health-overview?week=${encodeURIComponent(week)}`, { cache: "no-store" }).then(async (response) => {
+      if (!response.ok) throw new Error("주간 건강 정보를 불러오지 못했습니다.");
+      return response.json() as Promise<HealthOverview>;
+    }).then((result) => { if (active) setOverview(result); }).catch((reason: unknown) => {
+      if (active) setOverviewError(reason instanceof Error ? reason.message : "주간 건강 정보를 불러오지 못했습니다.");
+    });
+    return () => { active = false; };
+  }, [week, data.prefs.kcalBaseline, data.meals, data.workouts, data.inbody]);
+
+  useEffect(() => {
+    if (!overview || overview.week !== week) return;
+    setSummaryDraft({ week, summary: overview.healthWeek.summary, comment: overview.healthWeek.comment });
+  }, [overview, week]);
+
+  const workouts = data.workouts.filter((workout) => workout.date >= dates[0] && workout.date <= dates[6]).sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? "").localeCompare(b.time ?? ""));
+  const inbody = data.inbody.slice().sort((a, b) => b.date.localeCompare(a.date) || (b.time ?? "").localeCompare(a.time ?? ""));
+  const saveWeek = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSavingWeek(true);
+    const saved = await actions.saveHealthWeek(week, { summary: summaryDraft.summary, comment: summaryDraft.comment });
+    setSavingWeek(false);
+    if (saved) setSummaryDraft({ week, summary: saved.summary, comment: saved.comment });
+  };
+
+  return <section className="view-page health-view">
+    <header className="view-title"><section><p className="eyebrow">{week} · {formatDate(dates[0])} – {formatDate(dates[6])}</p><h1>건강</h1></section></header>
+    <section className="health-page-grid">
+      <section className="health-page-main">
+        <Panel title="주간 식단 kcal" eyebrow="식단 기록" className="health-weekly-kcal" onAdd={() => setEditor({ kind: "meal", date: expandedDay ?? dates[0] })} addLabel="+ 식단">
+          {overviewError && <p className="health-empty-message" role="alert">{overviewError}</p>}
+          {!overview && !overviewError && <p className="health-empty-message">불러오는 중…</p>}
+          {overview && <HealthOverviewChart overview={overview} data={data} expandedDay={expandedDay} onToggleDay={(date) => setExpandedDay((current) => current === date ? null : date)} onAddMeal={(date) => setEditor({ kind: "meal", date })} onEditMeal={(record) => setEditor({ kind: "meal", date: record.date, record })} onDeleteMeal={(id) => void actions.deleteMeal(id)} />}
+          {overview && <small className="health-chart-legend"><i className="health-legend-swatch" />기준 이하 <i className="health-legend-swatch is-over" />기준 초과</small>}
+        </Panel>
+        <Panel title="이번 주 운동" eyebrow={week} className="health-weekly-workouts" onAdd={() => setEditor({ kind: "workout", date: dates[0] })} addLabel="+ 운동">
+          {workouts.length ? <section className="health-workout-days">{dates.filter((date) => workouts.some((workout) => workout.date === date)).map((date) => <section className="health-workout-day" key={date}>
+            <header className="health-subheading"><h3>{weekdays[dates.indexOf(date)]} · {Number(date.slice(8))}일</h3><HealthMarkers data={data} date={date} /></header>
+            <ul className="health-workout-list">{workouts.filter((workout) => workout.date === date).map((workout) => <li className={`health-workout-row${workout.status === "스킵" ? " is-skipped" : ""}`} key={workout.id}>
+              <section className="health-workout-copy"><strong>{workout.title}</strong><small>{[workout.time, workout.workoutKind].filter(Boolean).join(" · ")}</small></section>
+              <section className="health-status-control" aria-label={`${workout.title} 상태`}>{workoutStatuses.map((status) => <button type="button" key={status} aria-pressed={workout.status === status} className={workout.status === status ? "is-selected" : ""} onClick={() => void actions.patchWorkout(workout.id, { status })}>{status}</button>)}</section>
+              <section className="health-entry-actions"><HealthIconButton label={`${workout.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "workout", date, record: workout })} /><HealthIconButton label={`${workout.title} 삭제`} kind="delete" onClick={() => void actions.deleteWorkout(workout.id)} /></section>
+            </li>)}</ul>
+          </section>)}</section> : <p className="health-empty-message">이번 주 운동 기록이 없습니다.</p>}
+        </Panel>
+      </section>
+      <section className="health-page-aside">
+        <Panel title="주간요약" eyebrow={week} className="health-week-summary">
+          <form className="health-summary-form" onSubmit={(event) => void saveWeek(event)}>
+            <TextArea label="이번 주 요약" value={summaryDraft.week === week ? summaryDraft.summary : ""} onChange={(summary) => setSummaryDraft((current) => ({ ...current, week, summary }))} rows={5} placeholder="이번 주의 흐름과 기억할 점을 적어보세요." />
+            <TextArea label="코멘트" value={summaryDraft.week === week ? summaryDraft.comment : ""} onChange={(comment) => setSummaryDraft((current) => ({ ...current, week, comment }))} rows={3} placeholder="추가 메모" />
+            <Button label="요약 저장" type="submit" variant="secondary" isDisabled={savingWeek || summaryDraft.week !== week} />
+          </form>
+        </Panel>
+        <Panel title="인바디" eyebrow="최근 기록" className="health-week-inbody" onAdd={() => setEditor({ kind: "inbody", date: data.prefs.date })} addLabel="+ 인바디">
+          {inbody.length ? <ul className="health-inbody-timeline">{inbody.map((record, index) => {
+            const metrics = record.metrics ? [record.metrics.weightKg != null && `체중 ${record.metrics.weightKg} kg`, record.metrics.muscleKg != null && `골격근량 ${record.metrics.muscleKg} kg`, record.metrics.fatPct != null && `체지방률 ${record.metrics.fatPct}%`].filter(Boolean).join(" · ") : "";
+            return <li className={`health-inbody-entry${index === 0 ? " is-latest" : ""}`} key={record.id}>
+              <header className="health-inbody-entry-heading"><section><small>{formatDate(record.date)}{record.time ? ` · ${record.time}` : ""}</small>{index === 0 && <small className="health-latest-label">최신</small>}</section><section className="health-entry-actions"><HealthIconButton label={`${record.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "inbody", date: record.date, record })} /><HealthIconButton label={`${record.title} 삭제`} kind="delete" onClick={() => void actions.deleteInBody(record.id)} /></section></header>
+              <strong>{record.title}</strong>{record.content && <p>{record.content}</p>}{metrics && <small>{metrics}</small>}
+            </li>;
+          })}</ul> : <p className="health-empty-message">인바디 기록이 없습니다.</p>}
+        </Panel>
+      </section>
+    </section>
+    {editor && <HealthRecordEditor date={editor.date} initialKind={editor.kind} record={editor.record} actions={actions} onClose={() => setEditor(null)} />}
   </section>;
 }

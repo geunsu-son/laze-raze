@@ -1153,7 +1153,7 @@ def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
     values = {key: value for key, value in payload.items() if key in allowed}
     if "theme" in values and values["theme"] not in {"laze", "raze"}:
         raise HTTPException(status_code=422, detail="theme 값은 laze 또는 raze여야 합니다.")
-    if "view" in values and values["view"] not in {"daily", "weekly", "monthly", "components"}:
+    if "view" in values and values["view"] not in {"daily", "weekly", "monthly", "health", "components"}:
         raise HTTPException(status_code=422, detail="지원하지 않는 view입니다.")
     if "todoView" in values and values["todoView"] not in {"list", "board"}:
         raise HTTPException(status_code=422, detail="todoView 값은 list 또는 board여야 합니다.")
