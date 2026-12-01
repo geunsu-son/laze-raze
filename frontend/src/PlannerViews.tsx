@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type SetStateAction } from "react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -9,6 +8,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { formatDate, isoWeekKey, monthDates, monthLabel, nowKst, timeMinutes, todayKst, weekDates } from "./dates";
+import { TimedTodoRow, timeRange } from "./TimedTodoRow";
 import type { usePlanner } from "./App";
 import type { PlannerState, Priority, Todo } from "./types";
 
@@ -55,11 +55,6 @@ function minutesToTime(total: number) {
   if (total === 1440) return "24:00";
   const value = ((total % 1440) + 1440) % 1440;
   return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
-}
-
-function timeRange(todo: Todo) {
-  const start = todo.startTime ?? "09:00";
-  return start + "–" + minutesToTime(timeMinutes(start) + (todo.durationMin ?? 30));
 }
 
 function Panel({ title, eyebrow, children, className = "", id, onAdd, onDragEnter, onDragOver, onDragLeave, onDrop }: { title: string; eyebrow?: string; children: ReactNode; className?: string; id?: string; onAdd?: () => void; onDragEnter?: (event: DragEvent<HTMLElement>) => void; onDragOver?: (event: DragEvent<HTMLElement>) => void; onDragLeave?: (event: DragEvent<HTMLElement>) => void; onDrop?: (event: DragEvent<HTMLElement>) => void }) {
@@ -146,15 +141,7 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, categor
   </Dialog>;
 }
 
-function PencilSvg() {
-  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m16 4 4 4M4 20l4.2-.8L19 8.4a2.1 2.1 0 0 0-3-3L5.2 16.2 4 20Z" /></svg>;
-}
-
-function TrashSvg() {
-  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M8 6V4h8v2m3 0-.9 14H5.9L5 6m4 4v6m6-6v6" /></svg>;
-}
-
-function TodoCard({ todo, actions, categories, allowDrag = false, showDate = false, onTodoDragEnd }: { todo: Todo; actions: Actions; categories: string[]; allowDrag?: boolean; showDate?: boolean; onTodoDragEnd?: (id: string) => void }) {
+function TodoCard({ todo, actions, categories, allowDrag = false, showDate = false, showTime = Boolean(todo.startTime), showPriority = true, density = "comfortable", variant = "list", className = "", onTodoDragEnd }: { todo: Todo; actions: Actions; categories: string[]; allowDrag?: boolean; showDate?: boolean; showTime?: boolean; showPriority?: boolean; density?: "comfortable" | "compact"; variant?: "list" | "weekly"; className?: string; onTodoDragEnd?: (id: string) => void }) {
   const [editing, setEditing] = useState(false);
   const canDrag = allowDrag && !todo.startTime && window.matchMedia("(min-width: 801px)").matches;
   const onDragStart = (event: DragEvent<HTMLElement>) => {
@@ -172,19 +159,10 @@ function TodoCard({ todo, actions, categories, allowDrag = false, showDate = fal
     onTodoDragEnd?.(todo.id);
   };
 
-  return <article className={"todo-card " + (todo.done ? "is-done" : "")} draggable={canDrag} onDragStart={onDragStart} onDragEnd={onDragEnd}>
-    <section className="todo-copy">
-      {todo.startTime && <time className="todo-time">{timeRange(todo)}</time>}
-      <strong className="todo-title">{todo.title}</strong>
-      <section className="todo-meta" aria-label="할일 정보"><small className="todo-category">{todo.category}</small><Badge label={todo.priority} variant={todo.priority === "높음" ? "warning" : "neutral"} />{showDate && todo.date && <time dateTime={todo.date}>{todo.date}</time>}</section>
-    </section>
-    <CheckboxInput label={todo.title + " 완료"} isLabelHidden value={todo.done} onChange={(done) => actions.patchTodo(todo.id, { done })} />
-    <nav className="row-actions" aria-label={todo.title + " 작업"}>
-      <Button label="수정" icon={<PencilSvg />} isIconOnly variant="ghost" size="sm" onClick={() => setEditing(true)} />
-      <Button label="삭제" icon={<TrashSvg />} isIconOnly variant="ghost" size="sm" onClick={() => actions.deleteTodo(todo.id)} />
-    </nav>
+  return <>
+    <TimedTodoRow todo={todo} density={density} variant={variant} showTime={showTime} showPriority={showPriority} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
     {editing && <TodoEditor todo={todo} categories={categories} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} />}
-  </article>;
+  </>;
 }
 
 function TodoSection({ data, actions, date, includeTimed = false, onTodoDragEnd }: { data: PlannerState; actions: Actions; date: string; includeTimed?: boolean; onTodoDragEnd?: (id: string) => void }) {
@@ -361,7 +339,7 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
       event.preventDefault();
       return;
     }
-    if (event.target instanceof Element && event.target.closest(".timeblock")) return;
+    if (event.target instanceof Element && event.target.closest(".timed-todo-row.is-timeline")) return;
     if (!(event.target instanceof Element) || !event.target.closest(".timeline-track")) return;
     if (!trackRef.current) return;
     const minute = Math.max(DAY_START_MINUTES, Math.min(DAY_END_MINUTES - 15, minuteAt(event.clientY)));
@@ -429,39 +407,34 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
             width: style.width,
           } as CSSProperties;
           return <Fragment key={todo.id}>
-            <article
-            className={"timeblock " + (todo.done ? "is-done " : "") + (isDragging ? "is-drag-origin " : "") + (resizeDraft?.id === todo.id ? "is-resizing" : "")}
-            style={blockStyle}
-            draggable={!isMobileTimeline}
-            onDragStart={(event) => { if (event.target instanceof Element && event.target.closest(".timeblock-resize")) { event.preventDefault(); return; } draggingTodoId = todo.id; event.dataTransfer.setData("text/plain", todo.id); setTransparentDragImage(event.dataTransfer); event.dataTransfer.effectAllowed = "move"; dragOffset.current = event.clientY - event.currentTarget.getBoundingClientRect().top; }}
-            onDragEnd={() => { if (draggingTodoId === todo.id) draggingTodoId = null; setDragDraft((currentDraft) => currentDraft?.id === todo.id ? null : currentDraft); }}
-            onClick={() => { if (isMobileTimeline) setEditingId(todo.id); }}
-          >
-            <section className="timeblock-topline">
-              <section className="timeblock-time"><CheckboxInput label={todo.title + " 완료"} isLabelHidden className="timeblock-checkbox" size="sm" value={todo.done} onChange={(done) => actions.patchTodo(todo.id, { done })} /><time>{timeRange(todo)}</time></section>
-              <section className="timeblock-actions">
-                <Button label="수정" icon={<PencilSvg />} isIconOnly size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); setEditingId(todo.id); }} />
-                <Button label="삭제" icon={<TrashSvg />} isIconOnly size="sm" variant="ghost" onClick={(event) => { event.stopPropagation(); actions.deleteTodo(todo.id); }} />
-              </section>
-            </section>
-            <section className="timeblock-title"><strong>{todo.title}</strong><Badge label={todo.category} variant="cyan" /></section>
-            {!isMobileTimeline && <button className="timeblock-resize" type="button" aria-label={todo.title + " 소요 시간 조절"} onPointerDown={(event) => beginResize(event, todo)} onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onClick={(event) => event.stopPropagation()} />}
-            </article>
-            {isDragging && previewStart != null && <article className="timeblock is-dragging is-drag-preview" style={previewStyle} aria-hidden="true">
-              <section className="timeblock-topline"><section className="timeblock-time"><time>{minutesToTime(previewStart)}–{minutesToTime(previewStart + previewDuration)}</time></section></section>
-              <section className="timeblock-title"><strong>{todo.title}</strong><Badge label={todo.category} variant="cyan" /></section>
-            </article>}
+            <TimedTodoRow
+              todo={todo}
+              density="compact"
+              variant="timeline"
+              showTime
+              timeLabel={timeRange(todo)}
+              showPriority={false}
+              className={(isDragging ? "is-drag-origin " : "") + (resizeDraft?.id === todo.id ? "is-resizing" : "")}
+              style={blockStyle}
+              ariaHidden={isDragging}
+              draggable={!isMobileTimeline}
+              onDragStart={(event) => { if (event.target instanceof Element && event.target.closest(".timed-todo-resize")) { event.preventDefault(); return; } draggingTodoId = todo.id; event.dataTransfer.setData("text/plain", todo.id); setTransparentDragImage(event.dataTransfer); event.dataTransfer.effectAllowed = "move"; dragOffset.current = event.clientY - event.currentTarget.getBoundingClientRect().top; }}
+              onDragEnd={() => { if (draggingTodoId === todo.id) draggingTodoId = null; setDragDraft((currentDraft) => currentDraft?.id === todo.id ? null : currentDraft); }}
+              onClick={() => { if (isMobileTimeline) setEditingId(todo.id); }}
+              onToggleDone={(done) => actions.patchTodo(todo.id, { done })}
+              onEdit={() => setEditingId(todo.id)}
+              onDelete={() => actions.deleteTodo(todo.id)}
+              onResizePointerDown={!isMobileTimeline ? (event) => beginResize(event, todo) : undefined}
+            />
+            {isDragging && previewStart != null && <TimedTodoRow todo={todo} density="compact" variant="timeline" showTime timeLabel={minutesToTime(previewStart) + "–" + minutesToTime(previewStart + previewDuration)} showPriority={false} className="is-dragging is-drag-preview" style={previewStyle} ariaHidden />}
           </Fragment>;
         })}
-        {dragPreviewTodo && dragDraft && <article className="timeblock is-drag-preview" style={dragPreviewStyle} aria-hidden="true">
-          <section className="timeblock-topline"><section className="timeblock-time"><time>{minutesToTime(dragDraft.startMin)}–{minutesToTime(dragDraft.startMin + dragDraft.durationMin)}</time></section></section>
-          <section className="timeblock-title"><strong>{dragPreviewTodo.title}</strong><Badge label={dragPreviewTodo.category} variant="cyan" /></section>
-        </article>}
+        {dragPreviewTodo && dragDraft && <TimedTodoRow todo={dragPreviewTodo} density="compact" variant="timeline" showTime timeLabel={minutesToTime(dragDraft.startMin) + "–" + minutesToTime(dragDraft.startMin + dragDraft.durationMin)} showPriority={false} className="is-drag-preview" style={dragPreviewStyle} ariaHidden />}
       </section>
       {current && <p className="current-time-line" style={{ top: currentTop + "px" }} aria-hidden="true"><span className="current-time-badge">{current}</span><span className="current-time-rule" /></p>}
     </section>
     {editing && <TodoEditor todo={editing} categories={categories} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} />}
-    {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3>{offHours.map((todo) => <p key={todo.id}>{timeRange(todo)} · {todo.title}</p>)}</section>}
+    {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3><section className="todo-list">{offHours.map((todo) => <TimedTodoRow key={todo.id} todo={todo} variant="list" showTime onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditingId(todo.id)} onDelete={() => actions.deleteTodo(todo.id)} />)}</section></section>}
     {addingAt && <TodoComposer date={date} startTime={addingAt} durationMin={30} actions={actions} categories={categories} onClose={() => setAddingAt(null)} />}
   </Panel>;
 }
@@ -543,6 +516,7 @@ function RoutineGrid({ data, actions, dates, title }: { data: PlannerState; acti
 export function WeeklyView({ data, actions }: { data: PlannerState; actions: Actions }) {
   const dates = useMemo(() => weekDates(data.prefs.date), [data.prefs.date]);
   const key = isoWeekKey(data.prefs.date);
+  const categories = categoryOptions(data);
   return <section className="view-page weekly-view">
     <header className="view-title"><section><p className="eyebrow">{formatDate(dates[0])} — {formatDate(dates[6])}</p><h1>주간</h1></section></header>
     <section className="week-grid" aria-label="월요일부터 일요일까지 주간 달력">
@@ -554,14 +528,8 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
           <button type="button" className="week-day-header" onClick={() => actions.updatePrefs({ date, view: "daily" })}><strong>{weekdays[index]} · {Number(date.slice(8))}</strong></button>
           <section className="week-day-content">
             {todos.length ? <>
-              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <article className={"timeblock is-week-card " + (todo.done ? "is-done" : "")} key={todo.id}>
-                <section className="timeblock-topline"><section className="timeblock-time"><CheckboxInput label={todo.title + " 완료"} isLabelHidden className="timeblock-checkbox" size="sm" value={todo.done} onChange={(done) => actions.patchTodo(todo.id, { done })} /><time>{timeRange(todo)}</time></section></section>
-                <section className="timeblock-title"><strong>{todo.title}</strong><Badge label={todo.category} variant="cyan" /></section>
-              </article>)}</section>}
-              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <article className={"week-todo is-untimed " + (todo.done ? "is-done" : "")} key={todo.id}>
-                <section className="week-todo-copy"><strong>{todo.title}</strong><small>{todo.category} · {todo.priority}</small></section>
-                <CheckboxInput label={todo.title + " 완료"} isLabelHidden value={todo.done} onChange={(done) => actions.patchTodo(todo.id, { done })} />
-              </article>)}</section>}
+              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} categories={categories} density="compact" variant="weekly" showTime showPriority={false} className="is-timed" />)}</section>}
+              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} categories={categories} density="compact" variant="weekly" showTime={false} showPriority={false} className="is-untimed" />)}</section>}
             </> : <button type="button" className="week-empty-open" onClick={() => actions.updatePrefs({ date, view: "daily" })}>할일 없음</button>}
           </section>
         </section>;

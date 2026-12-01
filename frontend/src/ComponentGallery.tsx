@@ -42,6 +42,8 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Heading } from "@astryxdesign/core/Heading";
 import { formatDate } from "./dates";
+import { TimedTodoRow } from "./TimedTodoRow";
+import type { Todo } from "./types";
 
 const categories = ["전체", "액션/버튼", "입력/폼", "네비게이션", "데이터/표시", "피드백/상태", "오버레이", "플래너 조합"] as const;
 type GalleryCategory = (typeof categories)[number];
@@ -77,6 +79,7 @@ export function ComponentGallery() {
   const [toastOpen, setToastOpen] = useState(true);
   const [tokenVisible, setTokenVisible] = useState(true);
   const [routineChecked, setRoutineChecked] = useState(false);
+  const timedRowDemo: Todo = { id: "gallery-time-row", title: "Laze/Raze 시안 리뷰", date: "2026-11-30", startTime: "15:00", durationMin: 60, category: "업무", priority: "중간", memo: "", done: routineChecked, createdAt: "", updatedAt: "" };
 
   const demoItems: Array<{ name: string; category: Exclude<GalleryCategory, "전체">; description: string; demo: ReactNode }> = [
     { name: "Button", category: "액션/버튼", description: "주요 동작, 보조 동작, 크기별 버튼", demo: <Stack direction="horizontal" gap={2}><Button label={`저장 ${pressCount}`} variant="primary" onClick={() => setPressCount(pressCount + 1)} /><Button label="보조" variant="secondary" /><Button label="위험 동작" variant="destructive" /></Stack> },
@@ -129,7 +132,7 @@ export function ComponentGallery() {
     { name: "Popover", category: "오버레이", description: "버튼에 연결된 작은 정보 패널", demo: <Popover content={<Text as="p">선택한 날짜에 할일 3개가 있어요.</Text>} label="날짜 정보"><Button label="날짜 정보 보기" variant="secondary" /></Popover> },
     { name: "Tooltip", category: "오버레이", description: "컨트롤의 짧은 보조 설명", demo: <Tooltip content="변경 사항은 자동 저장됩니다."><Button label="저장 안내" variant="ghost" /></Tooltip> },
 
-    { name: "시간 지정 할일 행", category: "플래너 조합", description: "시각, 완료 여부, 분류 배지를 결합한 할일 행", demo: <article className="planner-demo-row"><CheckboxInput label="15:00 Laze/Raze 시안 리뷰" value={routineChecked} onChange={setRoutineChecked} /><Badge label="업무" variant="cyan" /><Button label="수정" size="sm" variant="ghost" /></article> },
+    { name: "시간 지정 할일 행", category: "플래너 조합", description: "시각, 완료 여부, 분류 배지를 결합한 할일 행", demo: <TimedTodoRow todo={timedRowDemo} density="comfortable" variant="gallery" showTime timeLabel="15:00–16:00" onToggleDone={setRoutineChecked} onEdit={() => {}} onDelete={() => {}} /> },
     { name: "할 일 카드", category: "플래너 조합", description: "할 일 제목과 중요도, 완료 여부를 결합", demo: <Card><section className="planner-demo-todo"><CheckboxInput label="주간 리뷰 초안" value={routineChecked} onChange={setRoutineChecked} /><Badge label="높음" variant="warning" /><Badge label={routineChecked ? "완료" : "미완료"} variant={routineChecked ? "success" : "neutral"} /></section></Card> },
     { name: "루틴 셀", category: "플래너 조합", description: "요일별 체크 상태를 표시하는 루틴 셀", demo: <section className="routine-cell-demo"><strong>물 2L 마시기</strong><button type="button" className={`routine-grid-cell ${routineChecked ? "checked" : ""}`} aria-label="물 2L 마시기 완료" aria-pressed={routineChecked} onClick={() => setRoutineChecked(!routineChecked)}>{routineChecked ? "✓" : "·"}</button></section> },
     { name: "통계 필", category: "플래너 조합", description: "오늘 완료율과 남은 할일을 나란히 표시", demo: <section className="header-metrics"><p className="stat-pill"><small>완료율</small><strong>64%</strong></p><p className="stat-pill"><small>남은 할일</small><strong>3건</strong></p></section> },
