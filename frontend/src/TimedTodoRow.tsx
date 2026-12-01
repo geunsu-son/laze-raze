@@ -3,13 +3,15 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { timeMinutes } from "./dates";
-import type { Todo } from "./types";
+import { TagChip } from "./TagChip";
+import type { Tag, Todo } from "./types";
 
 type Density = "comfortable" | "compact";
 type Variant = "gallery" | "list" | "weekly" | "timeline";
 
 type TimedTodoRowProps = {
   todo: Todo;
+  primaryTag?: Tag | null;
   density?: Density;
   variant?: Variant;
   showTime?: boolean;
@@ -50,6 +52,7 @@ function TrashSvg() {
 
 export function TimedTodoRow({
   todo,
+  primaryTag,
   density = "comfortable",
   variant = "gallery",
   showTime = Boolean(todo.startTime),
@@ -76,11 +79,11 @@ export function TimedTodoRow({
     className,
   ].filter(Boolean).join(" ");
 
-  return <article className={classes} style={style} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <section className="timed-todo-main">
       {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
       <strong className="timed-todo-title" title={todo.title}>{todo.title}</strong>
-      <span className="timed-todo-category"><Badge label={todo.category} variant="cyan" /></span>
+      {primaryTag && <TagChip tag={primaryTag} className="timed-todo-tag" />}
       {showPriority && <span className="timed-todo-priority"><Badge label={todo.priority} variant={todo.priority === "높음" ? "warning" : "neutral"} /></span>}
       {showDate && todo.date && <time className="timed-todo-date" dateTime={todo.date}>{todo.date}</time>}
     </section>

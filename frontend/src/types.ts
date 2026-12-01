@@ -1,5 +1,17 @@
 export type Priority = "높음" | "중간" | "낮음";
-export type TodoCategory = string;
+export type TagColor = "rose" | "sage" | "sky" | "amber" | "violet" | "slate" | "coral" | "teal";
+export const TAG_COLOR_TOKENS: TagColor[] = ["rose", "sage", "sky", "amber", "violet", "slate", "coral", "teal"];
+
+export interface Tag {
+  id: string;
+  name: string;
+  memo: string;
+  color: TagColor;
+  archived: boolean;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface Todo {
   id: string;
@@ -7,7 +19,8 @@ export interface Todo {
   date?: string | null;
   startTime?: string | null;
   durationMin?: number | null;
-  category: TodoCategory;
+  tagIds: string[];
+  primaryTagId: string | null;
   priority: Priority;
   memo: string;
   done: boolean;
@@ -29,8 +42,9 @@ export interface Note {
 }
 
 export interface PlannerState {
+  schemaVersion: number;
   todos: Todo[];
-  categories: string[];
+  tags: Tag[];
   routines: Routine[];
   routineLogs: Record<string, Record<string, boolean>>;
   diaries: Record<string, Note>;

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
+import shutil
 import tempfile
 import threading
 import uuid
@@ -24,11 +26,16 @@ DIST_DIR = ROOT_DIR / "frontend" / "dist"
 KST = ZoneInfo("Asia/Seoul")
 _lock = threading.RLock()
 DEFAULT_CATEGORIES = ["공부", "부동산", "업무", "개인", "기타", "건강", "이동", "약속"]
-LEGACY_CATEGORY_ALIASES = {"할일", "생각/메모", "백로그"}
 TODO_PRIORITIES = {"높음", "중간", "낮음"}
-RAZE_PRESETS = {"neon-city", "teal-night", "amber-navy"}
+RAZE_PRESETS = {
+    "neon-city": {"border": "#2E2A66"},
+    "teal-night": {"border": "#1A4D5C"},
+    "amber-navy": {"border": "#5A6CA3"},
+}
 RAZE_COLOR_KEYS = {"bg", "card", "border", "primary", "secondary", "tertiary", "text"}
 RAZE_HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+TAG_COLORS = ("rose", "sage", "sky", "amber", "violet", "slate", "coral", "teal")
+TAG_COLOR_SET = set(TAG_COLORS)
 
 
 def now_kst() -> str:
@@ -150,22 +157,6 @@ def valid_state(value: Any) -> bool:
     return all(key in value["prefs"] for key in ("theme", "view", "todoView", "date"))
 
 
-def category_fallback(categories: list[str]) -> str:
-    return "기타" if "기타" in categories else categories[0]
-
-
-def normalize_todo_category(category: Any, title: str, categories: list[str]) -> str:
-    if category == "일정":
-        category = "개인"
-    if category == "할일":
-        category = "부동산" if any(keyword in title for keyword in ("청약", "행복주택", "부동산", "LH")) else "개인"
-    elif category == "생각/메모":
-        category = "개인"
-    elif category == "백로그":
-        category = "기타"
-    return category if isinstance(category, str) and category in categories else category_fallback(categories)
-
-
 def normalize_priority(priority: Any) -> str:
     if priority == "보통":
         return "중간"
@@ -189,15 +180,66 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
             prefs["razeColors"] = {}
     todos = normalized.get("todos", [])
     events = normalized.get("events", [])
-    categories = DEFAULT_CATEGORIES.copy()
-    for source in (normalized.get("categories"), normalized.get("todoCategories"), normalized.get("scheduleCategories")):
-        if isinstance(source, list):
-            for item in source:
-                if isinstance(item, str) and item.strip() and item not in LEGACY_CATEGORY_ALIASES and item not in categories:
-                    categories.append(item)
-    for item in [*(todo.get("category") for todo in todos if isinstance(todo, dict)), *(event.get("tag") for event in events if isinstance(event, dict))]:
-        if isinstance(item, str) and item.strip() and item not in LEGACY_CATEGORY_ALIASES and item not in categories:
-            categories.append(item)
+    schema_version = normalized.get("schemaVersion", 1)
+    if isinstance(schema_version, bool) or not isinstance(schema_version, int):
+        schema_version = 1
+    migrating_tags = schema_version < 2
+
+    tags = normalized.get("tags", [])
+    if not isinstance(tags, list):
+        tags = []
+    tags = [tag for tag in tags if isinstance(tag, dict) and isinstance(tag.get("id"), str) and isinstance(tag.get("name"), str)]
+    tag_by_name = {tag["name"].strip().casefold(): tag for tag in tags if tag["name"].strip()}
+    tag_by_id = {tag["id"]: tag for tag in tags}
+    category_names: list[str] = []
+
+    def add_category_name(raw_name: Any) -> None:
+        if isinstance(raw_name, str) and raw_name.strip() and raw_name.strip().casefold() not in {name.casefold() for name in category_names}:
+            category_names.append(raw_name.strip())
+
+    if migrating_tags:
+        for source in (normalized.get("categories"), normalized.get("todoCategories"), normalized.get("scheduleCategories")):
+            if isinstance(source, list):
+                for item in source:
+                    add_category_name(item)
+        if not category_names:
+            for item in DEFAULT_CATEGORIES:
+                add_category_name(item)
+        for todo in todos:
+            if isinstance(todo, dict):
+                add_category_name(todo.get("category"))
+        for event in events:
+            if isinstance(event, dict):
+                add_category_name(event.get("category") or event.get("tag"))
+
+        stamp = now_kst()
+        category_tag_ids: set[str] = set()
+        for order, name in enumerate(category_names):
+            key = name.casefold()
+            tag = tag_by_name.get(key)
+            if tag is None:
+                tag = {
+                    "id": f"tag_{uuid.uuid4().hex}",
+                    "name": name,
+                    "memo": "",
+                    "color": TAG_COLORS[order % len(TAG_COLORS)],
+                    "archived": False,
+                    "order": order,
+                    "createdAt": stamp,
+                    "updatedAt": stamp,
+                }
+                tags.append(tag)
+                tag_by_name[key] = tag
+                tag_by_id[tag["id"]] = tag
+            category_tag_ids.add(tag["id"])
+            tag.setdefault("memo", "")
+            tag.setdefault("color", TAG_COLORS[order % len(TAG_COLORS)])
+            tag.setdefault("archived", False)
+            tag.setdefault("order", order)
+            tag.setdefault("createdAt", stamp)
+            tag.setdefault("updatedAt", stamp)
+    else:
+        category_tag_ids = set()
 
     normalized_todos = []
     for todo in todos:
@@ -212,7 +254,20 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
         todo["memo"] = todo.get("memo", todo.get("notes", ""))
         todo.pop("status", None)
         todo.pop("notes", None)
-        todo["category"] = normalize_todo_category(todo.get("category"), str(todo.get("title", "")), categories)
+        category = todo.pop("category", None)
+        if migrating_tags and isinstance(category, str) and category.strip():
+            tag = tag_by_name.get(category.strip().casefold())
+            if tag:
+                todo["tagIds"] = [tag["id"]]
+                todo["primaryTagId"] = tag["id"]
+        tag_ids = todo.get("tagIds", [])
+        if not isinstance(tag_ids, list):
+            tag_ids = []
+        todo["tagIds"] = list(dict.fromkeys(tag_id for tag_id in tag_ids if isinstance(tag_id, str) and tag_id in tag_by_id))[:5]
+        primary_tag_id = todo.get("primaryTagId")
+        if primary_tag_id not in todo["tagIds"]:
+            primary_tag_id = todo["tagIds"][0] if todo["tagIds"] else None
+        todo["primaryTagId"] = primary_tag_id
         todo["priority"] = normalize_priority(todo.get("priority"))
         todo.setdefault("date", None)
         todo.setdefault("createdAt", now_kst())
@@ -263,7 +318,6 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
             "id": event_id,
             "legacyScheduleId": event_id,
             "title": str(event["title"]),
-            "category": normalize_todo_category(event.get("tag"), str(event["title"]), categories),
             "priority": "중간",
             "date": event.get("date"),
             "startTime": start,
@@ -273,6 +327,10 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
             "createdAt": event.get("createdAt") or stamp,
             "updatedAt": event.get("updatedAt") or stamp,
         }
+        event_tag_name = event.get("category") or event.get("tag")
+        tag = tag_by_name.get(event_tag_name.strip().casefold()) if migrating_tags and isinstance(event_tag_name, str) else None
+        todo["tagIds"] = [tag["id"]] if tag else []
+        todo["primaryTagId"] = tag["id"] if tag else None
         if done:
             todo["completedAt"] = event.get("updatedAt") or stamp
         normalized_todos.append(todo)
@@ -280,8 +338,19 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
         legacy_ids.add(event_id)
 
     normalized["todos"] = normalized_todos
-    normalized["categories"] = categories
+    if migrating_tags:
+        used_tag_ids = {tag_id for todo in normalized_todos for tag_id in todo["tagIds"]}
+        for tag in tags:
+            if tag["id"] in category_tag_ids:
+                tag["archived"] = tag["id"] not in used_tag_ids
+    normalized["tags"] = tags
+    normalized["schemaVersion"] = max(schema_version, 2)
     normalized["events"] = remaining_events
+    for event in remaining_events:
+        if isinstance(event, dict):
+            event.pop("category", None)
+            event.pop("tag", None)
+    normalized.pop("categories", None)
     normalized.pop("todoCategories", None)
     normalized.pop("scheduleCategories", None)
     return normalized
@@ -289,8 +358,9 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
 
 def public_state(value: dict[str, Any]) -> dict[str, Any]:
     return {
+        "schemaVersion": value["schemaVersion"],
         "todos": copy.deepcopy(value["todos"]),
-        "categories": copy.deepcopy(value["categories"]),
+        "tags": copy.deepcopy(value["tags"]),
         "events": [],
         "routines": copy.deepcopy(value["routines"]),
         "routineLogs": copy.deepcopy(value["routineLogs"]),
@@ -316,6 +386,15 @@ def write_state(value: dict[str, Any]) -> None:
             os.unlink(temp_name)
 
 
+def backup_state() -> None:
+    if not STATE_PATH.is_file():
+        return
+    backup_dir = DATA_DIR / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(KST).strftime("%Y%m%d-%H%M%S")
+    shutil.copy2(STATE_PATH, backup_dir / f"planner-migration-{stamp}.json")
+
+
 def read_initial_state() -> dict[str, Any]:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     try:
@@ -323,11 +402,14 @@ def read_initial_state() -> dict[str, Any]:
         if valid_state(value):
             normalized = normalize_state(value)
             if normalized != value:
+                backup_state()
                 write_state(normalized)
             return normalized
     except (OSError, json.JSONDecodeError):
         pass
-    value = sample_state()
+    if STATE_PATH.exists():
+        backup_state()
+    value = normalize_state(sample_state())
     write_state(value)
     return value
 
@@ -380,10 +462,35 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
 
 
+def normalized_todo_tags(tag_ids: Any, primary_tag_id: Any, tags: list[dict[str, Any]], primary_supplied: bool) -> tuple[list[str], str | None]:
+    if not isinstance(tag_ids, list) or any(not isinstance(tag_id, str) for tag_id in tag_ids):
+        raise HTTPException(status_code=422, detail="tagIds는 태그 id 문자열 배열이어야 합니다.")
+    unique_ids = list(dict.fromkeys(tag_ids))
+    if len(unique_ids) > 5:
+        raise HTTPException(status_code=422, detail="태그는 할 일 하나에 최대 5개까지 지정할 수 있습니다.")
+    known_ids = {tag.get("id") for tag in tags}
+    if any(tag_id not in known_ids for tag_id in unique_ids):
+        raise HTTPException(status_code=422, detail="존재하지 않는 태그가 포함되어 있습니다.")
+    if primary_tag_id is not None and not isinstance(primary_tag_id, str):
+        raise HTTPException(status_code=422, detail="primaryTagId는 태그 id 또는 null이어야 합니다.")
+    if primary_tag_id is not None and primary_tag_id not in unique_ids:
+        if primary_supplied:
+            raise HTTPException(status_code=422, detail="대표 태그는 tagIds 안에 있어야 합니다.")
+        primary_tag_id = None
+    if primary_tag_id is None and unique_ids:
+        primary_tag_id = unique_ids[0]
+    return unique_ids, primary_tag_id
+
+
+def tag_name_exists(name: str, tags: list[dict[str, Any]], except_id: str | None = None) -> bool:
+    key = name.strip().casefold()
+    return any(tag.get("id") != except_id and isinstance(tag.get("name"), str) and tag["name"].strip().casefold() == key for tag in tags)
+
+
 def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
-    allowed = {"title", "date", "category", "priority", "memo", "done", "startTime", "durationMin"}
+    allowed = {"title", "date", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
 
     def change(data: dict[str, Any]) -> dict[str, Any]:
         item = next((row for row in data["todos"] if row.get("id") == item_id), None)
@@ -403,6 +510,12 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             raise HTTPException(status_code=422, detail="메모는 문자열이어야 합니다.")
         if "done" in changes and not isinstance(changes["done"], bool):
             raise HTTPException(status_code=422, detail="완료 여부는 true 또는 false여야 합니다.")
+        if "tagIds" in changes or "primaryTagId" in changes:
+            next_tag_ids = changes.get("tagIds", item.get("tagIds", []))
+            next_primary = changes.get("primaryTagId", item.get("primaryTagId"))
+            tag_ids, primary_tag_id = normalized_todo_tags(next_tag_ids, next_primary, data["tags"], "primaryTagId" in changes)
+            changes["tagIds"] = tag_ids
+            changes["primaryTagId"] = primary_tag_id
         item.update(changes)
         if item.get("date") in ("", None):
             item["date"] = None
@@ -415,7 +528,7 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
                 item.pop("durationMin", None)
         elif item.get("startTime") and not item.get("durationMin"):
             item["durationMin"] = 30
-        item["category"] = normalize_todo_category(item.get("category"), str(item.get("title", "")), data["categories"])
+        item.pop("category", None)
         item["priority"] = normalize_priority(item.get("priority"))
         if "done" in changes:
             if item["done"]:
@@ -439,6 +552,100 @@ def get_state() -> dict[str, Any]:
     return public_state(state_copy())
 
 
+@app.get("/api/tags")
+def get_tags() -> list[dict[str, Any]]:
+    data = state_copy()
+    counts = {tag["id"]: {"todoCount": 0, "openCount": 0} for tag in data["tags"]}
+    for todo in data["todos"]:
+        for tag_id in todo.get("tagIds", []):
+            if tag_id in counts:
+                counts[tag_id]["todoCount"] += 1
+                if not todo.get("done"):
+                    counts[tag_id]["openCount"] += 1
+    return [
+        {**tag, **counts[tag["id"]]}
+        for tag in sorted(data["tags"], key=lambda item: item.get("order", 0))
+    ]
+
+
+@app.post("/api/tags", status_code=201)
+def create_tag(payload: dict[str, Any]) -> dict[str, Any]:
+    name = payload.get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 30:
+        raise HTTPException(status_code=422, detail="태그 이름은 1~30자여야 합니다.")
+    name = name.strip()
+    memo = payload.get("memo", "")
+    color = payload.get("color", "rose")
+    archived = payload.get("archived", False)
+    order = payload.get("order")
+    if not isinstance(memo, str):
+        raise HTTPException(status_code=422, detail="태그 메모는 문자열이어야 합니다.")
+    if not isinstance(color, str) or color not in TAG_COLOR_SET:
+        raise HTTPException(status_code=422, detail="지원하지 않는 태그 색입니다.")
+    if not isinstance(archived, bool):
+        raise HTTPException(status_code=422, detail="보관 여부는 true 또는 false여야 합니다.")
+    if order is not None and (isinstance(order, bool) or not isinstance(order, (int, float)) or not math.isfinite(float(order))):
+        raise HTTPException(status_code=422, detail="태그 순서는 숫자여야 합니다.")
+    stamp = now_kst()
+
+    def change(data: dict[str, Any]) -> dict[str, Any]:
+        if tag_name_exists(name, data["tags"]):
+            raise HTTPException(status_code=409, detail="이미 존재하는 태그 이름입니다.")
+        next_order = order if order is not None else max((tag.get("order", -1) for tag in data["tags"]), default=-1) + 1
+        tag = {"id": new_id("tag"), "name": name, "memo": memo, "color": color, "archived": archived, "order": next_order, "createdAt": stamp, "updatedAt": stamp}
+        data["tags"].append(tag)
+        return tag
+
+    return update_state(change)["tags"][-1]
+
+
+@app.patch("/api/tags/{tag_id}")
+def patch_tag(tag_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
+    values = {key: value for key, value in payload.items() if key in {"name", "memo", "color", "archived", "order"}}
+    if "name" in values:
+        if not isinstance(values["name"], str) or not 1 <= len(values["name"].strip()) <= 30:
+            raise HTTPException(status_code=422, detail="태그 이름은 1~30자여야 합니다.")
+        values["name"] = values["name"].strip()
+    if "memo" in values and not isinstance(values["memo"], str):
+        raise HTTPException(status_code=422, detail="태그 메모는 문자열이어야 합니다.")
+    if "color" in values and (not isinstance(values["color"], str) or values["color"] not in TAG_COLOR_SET):
+        raise HTTPException(status_code=422, detail="지원하지 않는 태그 색입니다.")
+    if "archived" in values and not isinstance(values["archived"], bool):
+        raise HTTPException(status_code=422, detail="보관 여부는 true 또는 false여야 합니다.")
+    if "order" in values and (isinstance(values["order"], bool) or not isinstance(values["order"], (int, float)) or not math.isfinite(float(values["order"]))):
+        raise HTTPException(status_code=422, detail="태그 순서는 숫자여야 합니다.")
+
+    def change(data: dict[str, Any]) -> None:
+        tag = next((item for item in data["tags"] if item.get("id") == tag_id), None)
+        if tag is None:
+            raise HTTPException(status_code=404, detail="태그를 찾을 수 없습니다.")
+        if "name" in values and tag_name_exists(values["name"], data["tags"], tag_id):
+            raise HTTPException(status_code=409, detail="이미 존재하는 태그 이름입니다.")
+        tag.update(values)
+        tag["updatedAt"] = now_kst()
+
+    result = update_state(change)
+    return next(item for item in result["tags"] if item.get("id") == tag_id)
+
+
+@app.delete("/api/tags/{tag_id}")
+def delete_tag(tag_id: str) -> dict[str, bool]:
+    def change(data: dict[str, Any]) -> None:
+        before = len(data["tags"])
+        data["tags"] = [tag for tag in data["tags"] if tag.get("id") != tag_id]
+        if len(data["tags"]) == before:
+            raise HTTPException(status_code=404, detail="태그를 찾을 수 없습니다.")
+        for todo in data["todos"]:
+            todo["tagIds"] = [value for value in todo.get("tagIds", []) if value != tag_id]
+            if todo.get("primaryTagId") == tag_id:
+                todo["primaryTagId"] = todo["tagIds"][0] if todo["tagIds"] else None
+
+    update_state(change)
+    return {"ok": True}
+
+
 @app.put("/api/state")
 def put_state(payload: dict[str, Any]) -> dict[str, Any]:
     if not valid_state(payload):
@@ -453,72 +660,6 @@ def put_state(payload: dict[str, Any]) -> dict[str, Any]:
         write_state(next_state)
         state = next_state
         return public_state(state)
-
-
-def mutate_categories(category_key: str, collection: str, item_key: str, action: str, payload: dict[str, Any]) -> dict[str, Any]:
-    if action == "rename":
-        old_name = payload.get("from")
-        new_name = payload.get("to")
-        if not isinstance(old_name, str):
-            raise HTTPException(status_code=422, detail="변경할 카테고리를 선택해 주세요.")
-        if not isinstance(new_name, str) or not new_name.strip():
-            raise HTTPException(status_code=422, detail="카테고리 이름은 비워 둘 수 없습니다.")
-        new_name = new_name.strip()
-    else:
-        old_name = None
-        new_name = payload.get("name")
-        if not isinstance(new_name, str) or not new_name.strip():
-            raise HTTPException(status_code=422, detail="카테고리 이름은 비워 둘 수 없습니다.")
-        new_name = new_name.strip()
-
-    def change(data: dict[str, Any]) -> None:
-        categories = data[category_key]
-        if action == "add":
-            if new_name in categories:
-                raise HTTPException(status_code=409, detail="이미 존재하는 카테고리입니다.")
-            categories.append(new_name)
-        elif action == "rename":
-            if old_name not in categories:
-                raise HTTPException(status_code=404, detail="변경할 카테고리를 찾을 수 없습니다.")
-            if new_name != old_name and new_name in categories:
-                raise HTTPException(status_code=409, detail="이미 존재하는 카테고리입니다.")
-            categories[categories.index(old_name)] = new_name
-            for item in data[collection]:
-                if item.get(item_key) == old_name:
-                    item[item_key] = new_name
-        else:
-            if new_name not in categories:
-                raise HTTPException(status_code=404, detail="삭제할 카테고리를 찾을 수 없습니다.")
-            if len(categories) == 1:
-                raise HTTPException(status_code=422, detail="카테고리는 하나 이상 유지해야 합니다.")
-            categories.remove(new_name)
-            fallback = category_fallback(categories)
-            for item in data[collection]:
-                if item.get(item_key) == new_name:
-                    item[item_key] = fallback
-
-    return update_state(change)
-
-
-@app.post("/api/todo-categories")
-@app.post("/api/categories")
-@app.post("/api/schedule-categories")
-def add_todo_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return public_state(mutate_categories("categories", "todos", "category", "add", payload))
-
-
-@app.patch("/api/todo-categories")
-@app.patch("/api/categories")
-@app.patch("/api/schedule-categories")
-def rename_todo_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return public_state(mutate_categories("categories", "todos", "category", "rename", payload))
-
-
-@app.delete("/api/todo-categories")
-@app.delete("/api/categories")
-@app.delete("/api/schedule-categories")
-def delete_todo_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return public_state(mutate_categories("categories", "todos", "category", "delete", payload))
 
 
 @app.post("/api/todos", status_code=201)
@@ -543,16 +684,18 @@ def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
     todo = {
         "id": new_id("todo"), "title": payload["title"].strip(), "date": item_date,
         "startTime": start_time or None, "durationMin": duration,
-        "category": payload.get("category", "개인"),
         "priority": normalize_priority(payload.get("priority", "중간")),
         "memo": payload.get("memo", "") if isinstance(payload.get("memo", ""), str) else "",
         "done": done,
+        "tagIds": [], "primaryTagId": None,
         "createdAt": stamp, "updatedAt": stamp,
     }
     if done:
         todo["completedAt"] = stamp
     def change(data: dict[str, Any]) -> None:
-        todo["category"] = normalize_todo_category(todo["category"], todo["title"], data["categories"])
+        todo["tagIds"], todo["primaryTagId"] = normalized_todo_tags(
+            payload.get("tagIds", []), payload.get("primaryTagId"), data["tags"], "primaryTagId" in payload
+        )
         data["todos"].append(todo)
     update_state(change)
     return todo

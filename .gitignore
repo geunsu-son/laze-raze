@@ -20,7 +20,10 @@ data/backups/
 # Logs and local junk
 *.log
 *.log.bak
+*.log.prev
+*.log.*.bak
 data/*.log
+data/media/
 last.md
 screenshots/
 qa-screenshots/

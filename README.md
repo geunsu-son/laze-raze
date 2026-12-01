@@ -26,3 +26,5 @@ Vite proxies `/api` to `http://127.0.0.1:8789`, matching the operator-managed lo
 `backend/main.py` exposes the planner REST API and serves `frontend/dist` with an SPA fallback. All generated timestamps and the current-time indicator use Asia/Seoul (KST). Diary API payloads use `{ "content": "..." }` and persist as the compatible `diaries[date].text` field. Weekly notes use the same content mapping.
 
 The planner JSON is local application data and is excluded from Git. `/api/reset` restores the Korean sample centered on November 30, 2026.
+
+Planner state uses `schemaVersion: 2`. Todo classification uses reusable `tags` with `tagIds` and `primaryTagId`; the one-time migration converts the former categories to tags. Routines remain separate and have no tags. Health collections are reserved for a later schema version.

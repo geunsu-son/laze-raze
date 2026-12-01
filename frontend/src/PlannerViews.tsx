@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type SetStateAction } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type DragEvent, type FormEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type SetStateAction } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -8,12 +8,13 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { formatDate, isoWeekKey, monthDates, monthLabel, nowKst, timeMinutes, todayKst, weekDates } from "./dates";
+import { TagChip } from "./TagChip";
 import { TimedTodoRow, timeRange } from "./TimedTodoRow";
 import type { usePlanner } from "./App";
-import type { PlannerState, Priority, Todo } from "./types";
+import { TAG_COLOR_TOKENS, type PlannerState, type Priority, type Tag, type Todo } from "./types";
 
 type Actions = Pick<ReturnType<typeof usePlanner>,
-  "updatePrefs" | "addTodo" | "patchTodo" | "deleteTodo" |
+  "updatePrefs" | "addTodo" | "patchTodo" | "deleteTodo" | "addTag" |
   "addRoutine" | "toggleRoutine" | "deleteRoutine" | "saveNote"
 >;
 
@@ -27,14 +28,12 @@ function setTransparentDragImage(dataTransfer: DataTransfer) {
   dataTransfer.setDragImage(canvas, 0, 0);
 }
 
-const DEFAULT_CATEGORIES = ["공부", "부동산", "업무", "개인", "기타", "건강", "이동", "약속"];
 const priorities: Priority[] = ["높음", "중간", "낮음"];
 const priorityRank: Record<Priority, number> = { 높음: 0, 중간: 1, 낮음: 2 };
 const durationOptions = [15, 30, 45, 60, 90, 120, 180];
 const weekdays = ["월", "화", "수", "목", "금", "토", "일"];
-
-function categoryOptions(data: PlannerState) {
-  return data.categories?.length ? data.categories : DEFAULT_CATEGORIES;
+function primaryTagFor(todo: Todo, tags: Tag[]) {
+  return tags.find((tag) => tag.id === todo.primaryTagId) ?? null;
 }
 
 function PlannerDateField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
@@ -64,9 +63,58 @@ function Panel({ title, eyebrow, children, className = "", id, onAdd, onDragEnte
   </section></Card>;
 }
 
-function TodoEditor({ todo, categories, onSave, onClose }: { todo: Todo; categories: string[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void }) {
+function TodoTagPicker({ tags, tagIds, primaryTagId, onChange, onAddTag }: { tags: Tag[]; tagIds: string[]; primaryTagId: string | null; onChange: (tagIds: string[], primaryTagId: string | null) => void; onAddTag: Actions["addTag"] }) {
+  const [newName, setNewName] = useState("");
+  const activeTags = tags.filter((tag) => !tag.archived);
+  const selectedArchived = tags.filter((tag) => tag.archived && tagIds.includes(tag.id));
+
+  const toggle = (tagId: string) => {
+    if (tagIds.includes(tagId)) {
+      const next = tagIds.filter((id) => id !== tagId);
+      onChange(next, primaryTagId === tagId ? next[0] ?? null : primaryTagId);
+    } else if (tagIds.length < 5) {
+      const next = [...tagIds, tagId];
+      onChange(next, primaryTagId ?? tagId);
+    }
+  };
+
+  const create = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = newName.trim();
+    if (!name || tagIds.length >= 5) return;
+    const created = await onAddTag({ name, color: TAG_COLOR_TOKENS[tags.length % TAG_COLOR_TOKENS.length] });
+    if (created) {
+      const next = [...tagIds, created.id];
+      onChange(next, primaryTagId ?? created.id);
+      setNewName("");
+    }
+  };
+
+  const renderChoice = (tag: Tag, archived = false) => {
+    const selected = tagIds.includes(tag.id);
+    return <li className="todo-tag-option" key={tag.id}>
+      <button type="button" className={`todo-tag-choice${selected ? " is-selected" : ""}`} aria-pressed={selected} onClick={() => toggle(tag.id)}>
+        <TagChip tag={tag} />{archived && <small>보관</small>}
+      </button>
+      {selected && <button type="button" className={`todo-tag-primary${primaryTagId === tag.id ? " is-primary" : ""}`} aria-label={`${tag.name}을(를) 대표 태그로 설정`} aria-pressed={primaryTagId === tag.id} onClick={() => onChange(tagIds, tag.id)}>{primaryTagId === tag.id ? "★" : "☆"}</button>}
+    </li>;
+  };
+
+  return <section className="todo-tag-field">
+    <p>태그 <small>· ★ 대표 (일간·주간에 표시)</small></p>
+    <ul className="todo-tag-picker">{activeTags.map((tag) => renderChoice(tag))}{selectedArchived.map((tag) => renderChoice(tag, true))}</ul>
+    <form className="todo-tag-create" onSubmit={(event) => void create(event)}>
+      <input className="tag-text-input" aria-label="새 태그 이름" placeholder="새 태그 이름" value={newName} onChange={(event) => setNewName(event.currentTarget.value)} />
+      <Button label="새 태그" size="sm" variant="secondary" type="submit" isDisabled={!newName.trim() || tagIds.length >= 5} />
+    </form>
+    {tagIds.length >= 5 && <small className="todo-tag-limit">태그는 최대 5개까지 선택할 수 있습니다.</small>}
+  </section>;
+}
+
+function TodoEditor({ todo, tags, actions, onSave, onClose }: { todo: Todo; tags: Tag[]; actions: Actions; onSave: (changes: Partial<Todo>) => void; onClose: () => void }) {
   const [title, setTitle] = useState(todo.title);
-  const [category, setCategory] = useState(todo.category);
+  const [tagIds, setTagIds] = useState(todo.tagIds);
+  const [primaryTagId, setPrimaryTagId] = useState(todo.primaryTagId);
   const [priority, setPriority] = useState<Priority>(todo.priority);
   const [date, setDate] = useState(todo.date ?? "");
   const [startTime, setStartTime] = useState(todo.startTime ?? "");
@@ -76,7 +124,8 @@ function TodoEditor({ todo, categories, onSave, onClose }: { todo: Todo; categor
   const save = (releaseTime = false) => {
     onSave({
       title: title.trim() || todo.title,
-      category,
+      tagIds,
+      primaryTagId,
       priority,
       date: date || null,
       startTime: releaseTime || !startTime ? null : startTime,
@@ -91,7 +140,7 @@ function TodoEditor({ todo, categories, onSave, onClose }: { todo: Todo; categor
       <header className="dialog-heading"><h2>할일 수정</h2><Button label="닫기" variant="ghost" onClick={onClose} /></header>
       <form className="editor-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
         <TextInput label="제목" value={title} onChange={setTitle} />
-        <Selector label="분류" value={category} options={categories} onChange={(value) => value && setCategory(value)} />
+        <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} onAddTag={actions.addTag} />
         <Selector label="중요도" value={priority} options={priorities} onChange={(value) => value && setPriority(value as Priority)} />
         <PlannerDateField value={date} onChange={setDate} />
         <label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={startTime} onChange={(event) => setStartTime(event.currentTarget.value)} /></label>
@@ -106,9 +155,10 @@ function TodoEditor({ todo, categories, onSave, onClose }: { todo: Todo; categor
   </Dialog>;
 }
 
-function TodoComposer({ date, startTime = "", durationMin = 30, actions, categories, onClose }: { date: string; startTime?: string; durationMin?: number; actions: Actions; categories: string[]; onClose: () => void }) {
+function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, onClose }: { date: string; startTime?: string; durationMin?: number; actions: Actions; tags: Tag[]; onClose: () => void }) {
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState(categories.includes("개인") ? "개인" : categories[0] ?? "기타");
+  const [tagIds, setTagIds] = useState<string[]>([]);
+  const [primaryTagId, setPrimaryTagId] = useState<string | null>(null);
   const [priority, setPriority] = useState<Priority>("중간");
   const [todoDate, setTodoDate] = useState(date);
   const [time, setTime] = useState(startTime);
@@ -124,12 +174,12 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, categor
         const cleanTitle = title.trim();
         if (!cleanTitle || busy) return;
         setBusy(true);
-        const added = await actions.addTodo({ title: cleanTitle, date: todoDate || null, category, priority, startTime: time || null, durationMin: time ? duration : null, memo });
+        const added = await actions.addTodo({ title: cleanTitle, date: todoDate || null, tagIds, primaryTagId, priority, startTime: time || null, durationMin: time ? duration : null, memo });
         setBusy(false);
         if (added) onClose();
       }}>
         <TextInput label="제목" value={title} onChange={setTitle} placeholder="할 일을 입력하세요" />
-        <Selector label="분류" value={category} options={categories} onChange={(value) => value && setCategory(value)} />
+        <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} onAddTag={actions.addTag} />
         <Selector label="중요도" value={priority} options={priorities} onChange={(value) => value && setPriority(value as Priority)} />
         <PlannerDateField value={todoDate} onChange={setTodoDate} />
         <label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={time} onChange={(event) => setTime(event.currentTarget.value)} /></label>
@@ -141,7 +191,7 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, categor
   </Dialog>;
 }
 
-function TodoCard({ todo, actions, categories, allowDrag = false, showDate = false, showTime = Boolean(todo.startTime), showPriority = true, density = "comfortable", variant = "list", className = "", onTodoDragEnd }: { todo: Todo; actions: Actions; categories: string[]; allowDrag?: boolean; showDate?: boolean; showTime?: boolean; showPriority?: boolean; density?: "comfortable" | "compact"; variant?: "list" | "weekly"; className?: string; onTodoDragEnd?: (id: string) => void }) {
+function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, showTime = Boolean(todo.startTime), showPriority = true, density = "comfortable", variant = "list", className = "", onTodoDragEnd }: { todo: Todo; actions: Actions; tags: Tag[]; allowDrag?: boolean; showDate?: boolean; showTime?: boolean; showPriority?: boolean; density?: "comfortable" | "compact"; variant?: "list" | "weekly"; className?: string; onTodoDragEnd?: (id: string) => void }) {
   const [editing, setEditing] = useState(false);
   const canDrag = allowDrag && !todo.startTime && window.matchMedia("(min-width: 801px)").matches;
   const onDragStart = (event: DragEvent<HTMLElement>) => {
@@ -160,8 +210,8 @@ function TodoCard({ todo, actions, categories, allowDrag = false, showDate = fal
   };
 
   return <>
-    <TimedTodoRow todo={todo} density={density} variant={variant} showTime={showTime} showPriority={showPriority} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
-    {editing && <TodoEditor todo={todo} categories={categories} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} />}
+    <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density={density} variant={variant} showTime={showTime} showPriority={showPriority} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
+    {editing && <TodoEditor todo={todo} tags={tags} actions={actions} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} />}
   </>;
 }
 
@@ -172,7 +222,7 @@ function TodoSection({ data, actions, date, includeTimed = false, onTodoDragEnd 
   const timed = all.filter((todo) => Boolean(todo.startTime));
   const untimed = all.filter((todo) => !todo.startTime);
   const visible = includeTimed ? all : untimed;
-  const categories = categoryOptions(data);
+  const tags = data.tags;
   const handleDragOver = (event: DragEvent<HTMLElement>) => {
     if (includeTimed || !window.matchMedia("(min-width: 801px)").matches || !draggingTodoId) return;
     const overTimeline = document.elementFromPoint(event.clientX, event.clientY)?.closest(".timeline-grid");
@@ -202,9 +252,9 @@ function TodoSection({ data, actions, date, includeTimed = false, onTodoDragEnd 
   };
 
   return <Panel title="할일" eyebrow={all.length + "개 · 선택한 날짜"} className={"daily-todos " + (includeTimed ? "is-mobile-all " : "") + (dropTarget ? "is-drop-target" : "")} id="daily-todos" onAdd={() => setAdding(true)} onDragEnter={handleDragOver} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
-    <section className="todo-list">{visible.length ? visible.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} categories={categories} allowDrag={!todo.startTime} onTodoDragEnd={onTodoDragEnd} />) : <p className="empty-copy">{all.length ? "시간 지정 할일은 시간표 또는 접힌 목록에 있습니다." : "할 일이 없습니다."}</p>}</section>
-    {!includeTimed && timed.length > 0 && <details className="timed-todos"><summary>시간 지정됨 <span>{timed.length}</span></summary><section className="todo-list">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} categories={categories} onTodoDragEnd={onTodoDragEnd} />)}</section></details>}
-    {adding && <TodoComposer date={date} actions={actions} categories={categories} onClose={() => setAdding(false)} />}
+    <section className="todo-list">{visible.length ? visible.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} allowDrag={!todo.startTime} onTodoDragEnd={onTodoDragEnd} />) : <p className="empty-copy">{all.length ? "시간 지정 할일은 시간표 또는 접힌 목록에 있습니다." : "할 일이 없습니다."}</p>}</section>
+    {!includeTimed && timed.length > 0 && <details className="timed-todos"><summary>시간 지정됨 <span>{timed.length}</span></summary><section className="todo-list">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} onTodoDragEnd={onTodoDragEnd} />)}</section></details>}
+    {adding && <TodoComposer date={date} actions={actions} tags={tags} onClose={() => setAdding(false)} />}
   </Panel>;
 }
 
@@ -228,7 +278,7 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
   const suppressTrackClick = useRef(false);
   const resizeRef = useRef<{ id: string; startY: number; durationMin: number; previewMin: number } | null>(null);
   const hourHeight = isMobileTimeline ? MOBILE_HOUR_HEIGHT : HOUR_HEIGHT;
-  const categories = categoryOptions(data);
+  const tags = data.tags;
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 800px)");
@@ -409,6 +459,7 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
           return <Fragment key={todo.id}>
             <TimedTodoRow
               todo={todo}
+              primaryTag={primaryTagFor(todo, tags)}
               density="compact"
               variant="timeline"
               showTime
@@ -426,16 +477,16 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
               onDelete={() => actions.deleteTodo(todo.id)}
               onResizePointerDown={!isMobileTimeline ? (event) => beginResize(event, todo) : undefined}
             />
-            {isDragging && previewStart != null && <TimedTodoRow todo={todo} density="compact" variant="timeline" showTime timeLabel={minutesToTime(previewStart) + "–" + minutesToTime(previewStart + previewDuration)} showPriority={false} className="is-dragging is-drag-preview" style={previewStyle} ariaHidden />}
+            {isDragging && previewStart != null && <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density="compact" variant="timeline" showTime timeLabel={minutesToTime(previewStart) + "–" + minutesToTime(previewStart + previewDuration)} showPriority={false} className="is-dragging is-drag-preview" style={previewStyle} ariaHidden />}
           </Fragment>;
         })}
-        {dragPreviewTodo && dragDraft && <TimedTodoRow todo={dragPreviewTodo} density="compact" variant="timeline" showTime timeLabel={minutesToTime(dragDraft.startMin) + "–" + minutesToTime(dragDraft.startMin + dragDraft.durationMin)} showPriority={false} className="is-drag-preview" style={dragPreviewStyle} ariaHidden />}
+        {dragPreviewTodo && dragDraft && <TimedTodoRow todo={dragPreviewTodo} primaryTag={primaryTagFor(dragPreviewTodo, tags)} density="compact" variant="timeline" showTime timeLabel={minutesToTime(dragDraft.startMin) + "–" + minutesToTime(dragDraft.startMin + dragDraft.durationMin)} showPriority={false} className="is-drag-preview" style={dragPreviewStyle} ariaHidden />}
       </section>
       {current && <p className="current-time-line" style={{ top: currentTop + "px" }} aria-hidden="true"><span className="current-time-badge">{current}</span><span className="current-time-rule" /></p>}
     </section>
-    {editing && <TodoEditor todo={editing} categories={categories} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} />}
-    {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3><section className="todo-list">{offHours.map((todo) => <TimedTodoRow key={todo.id} todo={todo} variant="list" showTime onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditingId(todo.id)} onDelete={() => actions.deleteTodo(todo.id)} />)}</section></section>}
-    {addingAt && <TodoComposer date={date} startTime={addingAt} durationMin={30} actions={actions} categories={categories} onClose={() => setAddingAt(null)} />}
+    {editing && <TodoEditor todo={editing} tags={tags} actions={actions} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} />}
+    {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3><section className="todo-list">{offHours.map((todo) => <TimedTodoRow key={todo.id} todo={todo} primaryTag={primaryTagFor(todo, tags)} variant="list" showTime onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onEdit={() => setEditingId(todo.id)} onDelete={() => actions.deleteTodo(todo.id)} />)}</section></section>}
+    {addingAt && <TodoComposer date={date} startTime={addingAt} durationMin={30} actions={actions} tags={tags} onClose={() => setAddingAt(null)} />}
   </Panel>;
 }
 
@@ -542,7 +593,7 @@ function RoutineGrid({ data, actions, dates, title }: { data: PlannerState; acti
 export function WeeklyView({ data, actions }: { data: PlannerState; actions: Actions }) {
   const dates = useMemo(() => weekDates(data.prefs.date), [data.prefs.date]);
   const key = isoWeekKey(data.prefs.date);
-  const categories = categoryOptions(data);
+  const tags = data.tags;
   return <section className="view-page weekly-view">
     <header className="view-title"><section><p className="eyebrow">{formatDate(dates[0])} — {formatDate(dates[6])}</p><h1>주간</h1></section></header>
     <section className="week-grid" aria-label="월요일부터 일요일까지 주간 달력">
@@ -554,8 +605,8 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
           <button type="button" className="week-day-header" onClick={() => actions.updatePrefs({ date, view: "daily" })}><strong>{weekdays[index]} · {Number(date.slice(8))}</strong></button>
           <section className="week-day-content">
             {todos.length ? <>
-              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} categories={categories} density="compact" variant="weekly" showTime showPriority={false} className="is-timed" />)}</section>}
-              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} categories={categories} density="compact" variant="weekly" showTime={false} showPriority={false} className="is-untimed" />)}</section>}
+              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime showPriority={false} className="is-timed" />)}</section>}
+              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime={false} showPriority={false} className="is-untimed" />)}</section>}
             </> : <button type="button" className="week-empty-open" onClick={() => actions.updatePrefs({ date, view: "daily" })}>할일 없음</button>}
           </section>
         </section>;
@@ -570,12 +621,12 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
 
 function MonthDayDialog({ data, actions, date, onClose }: { data: PlannerState; actions: Actions; date: string | null; onClose: () => void }) {
   const todos = date ? dayTodos(data, date) : [];
-  const categories = categoryOptions(data);
+  const tags = data.tags;
   return <Dialog isOpen={Boolean(date)} aria-label="하루 상세" className="month-day-dialog" onOpenChange={(open) => { if (!open) onClose(); }} width="min(52rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4} style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
     {date && <section className="month-dialog-content">
       <header className="dialog-heading"><section><p className="eyebrow">하루 상세</p><h2>{formatDate(date, true)}</h2></section><Button label="닫기" variant="ghost" onClick={onClose} /></header>
       <section className="month-dialog-body">
-        <section className="dialog-section"><h3>할일</h3>{todos.length ? todos.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} categories={categories} />) : <p className="empty-copy">할 일이 없습니다.</p>}</section>
+        <section className="dialog-section"><h3>할일</h3>{todos.length ? todos.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} />) : <p className="empty-copy">할 일이 없습니다.</p>}</section>
         <section className="dialog-section"><h3>루틴</h3>{data.routines.length ? data.routines.map((routine) => <CheckboxInput key={routine.id} label={routine.name} value={Boolean(data.routineLogs[date]?.[routine.id])} onChange={() => actions.toggleRoutine(routine.id, date)} />) : <p className="empty-copy">등록된 루틴이 없습니다.</p>}</section>
         <TextArea label="자유일기" value={data.diaries[date]?.text ?? ""} onChange={(text) => actions.saveNote("diary", date, text)} rows={5} />
       </section>

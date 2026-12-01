@@ -6,13 +6,14 @@ import { Dialog } from "@astryxdesign/core/Dialog";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { TextInput } from "@astryxdesign/core/TextInput";
 import { formatDate, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, todayKst } from "./dates";
 import { ComponentGallery } from "./ComponentGallery";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { DailyView, MonthlyView, WeeklyView } from "./PlannerViews";
 import { RAZE_PRESETS, resolveRazePalette, type RazeColorOverrides } from "./razePalettes";
-import type { PlannerState, Todo } from "./types";
+import { TagChip } from "./TagChip";
+import { TAG_COLOR_PALETTES } from "./tagPalettes";
+import { TAG_COLOR_TOKENS, type PlannerState, type Tag, type TagColor, type Todo } from "./types";
 
 type View = PlannerState["prefs"]["view"];
 
@@ -64,14 +65,18 @@ export function usePlanner() {
     const root = document.documentElement;
     root.dataset.plannerTheme = data.prefs.theme;
     const palette = resolveRazePalette(data.prefs.razePreset, data.prefs.razeColors);
-    const razeVariables = ["bg", "surface", "popover", "border", "border-strong", "primary", "secondary", "tertiary", "warning", "text", "muted", "disabled", "accent-bg", "on-accent"];
+    Object.entries(TAG_COLOR_PALETTES[data.prefs.theme]).forEach(([name, swatch]) => {
+      root.style.setProperty(`--tag-${name}-bg`, swatch.bg);
+      root.style.setProperty(`--tag-${name}-ink`, swatch.ink);
+      root.style.setProperty(`--tag-${name}-dot`, swatch.dot);
+    });
+    const razeVariables = ["bg", "surface", "popover", "border", "primary", "secondary", "tertiary", "warning", "text", "muted", "disabled", "accent-bg", "on-accent"];
     if (data.prefs.theme === "raze") {
       const tokens = {
         bg: palette.bg,
         surface: palette.surface,
         popover: palette.popover,
         border: palette.border,
-        "border-strong": palette.borderStrong,
         primary: palette.primary,
         secondary: palette.secondary,
         tertiary: palette.tertiary,
@@ -111,27 +116,38 @@ export function usePlanner() {
     void runRequest("/api/prefs", "PUT", values);
   };
 
-  const updateCategories = async (path: string, method: string, payload: unknown) => {
+  const addTag = async (fields: Pick<Tag, "name"> & Partial<Pick<Tag, "memo" | "color">>) => {
     setSaveStatus("저장 중");
     try {
-      const next = await queuedRequest<PlannerState>(path, { method, body: JSON.stringify(payload) });
-      setData(next);
+      const created = await queuedRequest<Tag>("/api/tags", { method: "POST", body: JSON.stringify(fields) });
+      setData((previous) => previous ? { ...previous, tags: [...previous.tags, created] } : previous);
       setError("");
       setSaveStatus("저장됨");
-      return true;
+      return created;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "카테고리를 저장하지 못했습니다.");
+      setError(reason instanceof Error ? reason.message : "태그를 추가하지 못했습니다.");
       setSaveStatus("저장 실패");
-      void reload();
-      return false;
+      return null;
     }
   };
 
-  const addCategory = (name: string) => updateCategories("/api/categories", "POST", { name });
-  const renameCategory = (from: string, to: string) => updateCategories("/api/categories", "PATCH", { from, to });
-  const deleteCategory = (name: string) => updateCategories("/api/categories", "DELETE", { name });
+  const patchTag = (id: string, changes: Partial<Pick<Tag, "name" | "memo" | "color" | "archived" | "order">>) =>
+    runRequest<Tag>(`/api/tags/${encodeURIComponent(id)}`, "PATCH", changes, (saved) => {
+      setData((previous) => previous ? { ...previous, tags: previous.tags.map((tag) => tag.id === id ? saved : tag) } : previous);
+    });
 
-  const addTodo = async (fields: Pick<Todo, "title" | "category" | "priority"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo">>) => {
+  const deleteTag = (id: string) => runRequest(`/api/tags/${encodeURIComponent(id)}`, "DELETE", {}, () => {
+    setData((previous) => previous ? {
+      ...previous,
+      tags: previous.tags.filter((tag) => tag.id !== id),
+      todos: previous.todos.map((todo) => {
+        const tagIds = todo.tagIds.filter((tagId) => tagId !== id);
+        return { ...todo, tagIds, primaryTagId: todo.primaryTagId === id ? tagIds[0] ?? null : todo.primaryTagId };
+      }),
+    } : previous);
+  });
+
+  const addTodo = async (fields: Pick<Todo, "title" | "priority"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
     const created = await queuedRequest<Todo>("/api/todos", { method: "POST", body: JSON.stringify(fields) }).catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "할 일을 추가하지 못했습니다.");
       setSaveStatus("저장 실패");
@@ -256,9 +272,9 @@ export function usePlanner() {
     saveStatus,
     reload,
     updatePrefs,
-    addCategory,
-    renameCategory,
-    deleteCategory,
+    addTag,
+    patchTag,
+    deleteTag,
     addTodo,
     patchTodo,
     deleteTodo,
@@ -368,115 +384,103 @@ function Header({
   );
 }
 
-type CategoryActions = Pick<ReturnType<typeof usePlanner>,
-  "addCategory" | "renameCategory" | "deleteCategory"
->;
+type TagActions = Pick<ReturnType<typeof usePlanner>, "addTag" | "patchTag" | "deleteTag">;
 
 function TrashSvg() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M8 6V4h8v2m3 0-.9 14H5.9L5 6m4 4v6m6-6v6" /></svg>;
+}
+
+function PencilSvg() {
+  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="m16 4 4 4M4 20l4.2-.8L19 8.4a2.1 2.1 0 0 0-3-3L5.2 16.2 4 20Z" /></svg>;
 }
 
 function SaveSvg() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8" /></svg>;
 }
 
-function CategoryRow({
-  name,
-  categories,
-  onRename,
-  onDelete,
-}: {
-  name: string;
-  categories: string[];
-  onRename: (from: string, to: string) => Promise<boolean>;
-  onDelete: (name: string) => Promise<boolean>;
-}) {
-  const [value, setValue] = useState(name);
-  const [error, setError] = useState("");
+const tagColorLabels: Record<TagColor, string> = {
+  rose: "장미 · rose", sage: "세이지 · sage", sky: "하늘 · sky", amber: "호박 · amber",
+  violet: "보라 · violet", slate: "슬레이트 · slate", coral: "코랄 · coral", teal: "청록 · teal",
+};
 
-  const save = async () => {
-    const cleanName = value.trim();
-    if (!cleanName) {
-      setError("카테고리 이름은 비워 둘 수 없습니다.");
-      return;
-    }
-    if (cleanName !== name && categories.includes(cleanName)) {
-      setError("이미 존재하는 카테고리입니다.");
-      return;
-    }
-    if (cleanName !== name && !await onRename(name, cleanName)) {
-      setError("카테고리를 저장하지 못했습니다.");
-      return;
-    }
-    setError("");
-  };
-
-  const remove = async () => {
-    if (categories.length === 1) {
-      setError("카테고리는 하나 이상 유지해야 합니다.");
-      return;
-    }
-    if (!await onDelete(name)) setError("카테고리를 삭제하지 못했습니다.");
-  };
-
-  return (
-    <li>
-      <section className="category-row">
-        <input className="category-name-input" aria-label={name + " 카테고리"} value={value} onChange={(event) => setValue(event.currentTarget.value)} />
-        <Button label="저장" icon={<SaveSvg />} isIconOnly size="sm" variant="secondary" onClick={() => void save()} />
-        <Button label="삭제" icon={<TrashSvg />} isIconOnly size="sm" variant="ghost" onClick={() => void remove()} />
-      </section>
-      {error && <p className="category-error" role="alert">{error}</p>}
-    </li>
-  );
-}
-
-function CategoryManager({
-  title,
-  categories,
-  onAdd,
-  onRename,
-  onDelete,
-}: {
-  title: string;
-  categories: string[];
-  onAdd: (name: string) => Promise<boolean>;
-  onRename: (from: string, to: string) => Promise<boolean>;
-  onDelete: (name: string) => Promise<boolean>;
-}) {
+function TagManager({ data, actions }: { data: PlannerState; actions: TagActions }) {
   const [newName, setNewName] = useState("");
-  const [error, setError] = useState("");
+  const [newColor, setNewColor] = useState<TagColor>(TAG_COLOR_TOKENS[data.tags.length % TAG_COLOR_TOKENS.length]);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ name: string; memo: string; color: TagColor }>({ name: "", memo: "", color: "rose" });
+  const sortedTags = data.tags.slice().sort((a, b) => a.order - b.order);
+  const activeTags = sortedTags.filter((tag) => !tag.archived);
+  const archivedTags = sortedTags.filter((tag) => tag.archived);
 
   const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cleanName = newName.trim();
-    if (!cleanName) {
-      setError("카테고리 이름은 비워 둘 수 없습니다.");
-      return;
-    }
-    if (categories.includes(cleanName)) {
-      setError("이미 존재하는 카테고리입니다.");
-      return;
-    }
-    if (await onAdd(cleanName)) {
+    if (!cleanName) return;
+    const created = await actions.addTag({ name: cleanName, memo: "", color: newColor });
+    if (created) {
       setNewName("");
-      setError("");
-    } else {
-      setError("카테고리를 추가하지 못했습니다.");
+      setNewColor(TAG_COLOR_TOKENS[(data.tags.length + 1) % TAG_COLOR_TOKENS.length]);
     }
   };
 
+  const startEditing = (tag: Tag) => {
+    setExpandedId(tag.id);
+    setEditingId(tag.id);
+    setDraft({ name: tag.name, memo: tag.memo, color: tag.color });
+  };
+
+  const saveEdit = async (event: FormEvent<HTMLFormElement>, tagId: string) => {
+    event.preventDefault();
+    if (!draft.name.trim()) return;
+    if (await actions.patchTag(tagId, { ...draft, name: draft.name.trim() })) setEditingId(null);
+  };
+
+  const renderTag = (tag: Tag) => {
+    const linked = data.todos.filter((todo) => todo.tagIds.includes(tag.id));
+    const openTodos = linked.filter((todo) => !todo.done);
+    const doneTodos = linked.filter((todo) => todo.done);
+    const expanded = expandedId === tag.id;
+    const editing = editingId === tag.id;
+    return <li className={`tag-list-row${tag.archived ? " is-archived" : ""}`} key={tag.id}>
+      <section className="tag-row-heading">
+        <button className="tag-row-summary" type="button" aria-expanded={expanded} onClick={() => { setExpandedId(expanded ? null : tag.id); setEditingId(null); }}>
+          <TagChip tag={tag} />
+          <span className="tag-row-memo">{tag.memo || "메모 없음"}</span>
+          <span className="tag-row-count">남은 {openTodos.length} / {linked.length}</span>
+        </button>
+        <Button label="태그 수정" icon={<PencilSvg />} isIconOnly size="sm" variant="ghost" onClick={() => startEditing(tag)} />
+        <Button label={tag.archived ? "보관 취소" : "보관"} size="sm" variant="ghost" onClick={() => void actions.patchTag(tag.id, { archived: !tag.archived })} />
+        <Button label="태그 삭제" icon={<TrashSvg />} isIconOnly size="sm" variant="ghost" onClick={() => {
+          if (window.confirm(`「${tag.name}」 태그를 삭제할까요? 연결된 할일에서도 제거됩니다.`)) void actions.deleteTag(tag.id);
+        }} />
+      </section>
+      {expanded && <section className="tag-row-detail">
+        {editing ? <form className="tag-edit-form" onSubmit={(event) => void saveEdit(event, tag.id)}>
+          <label className="tag-form-field"><span>이름</span><input className="tag-text-input" value={draft.name} maxLength={30} onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })} /></label>
+          <label className="tag-form-field"><span>색</span><select className="tag-select" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.currentTarget.value as TagColor })}>{TAG_COLOR_TOKENS.map((color) => <option key={color} value={color}>{tagColorLabels[color]}</option>)}</select></label>
+          <label className="tag-form-field"><span>메모</span><textarea className="tag-textarea" value={draft.memo} onChange={(event) => setDraft({ ...draft, memo: event.currentTarget.value })} rows={3} /></label>
+          <footer className="tag-form-actions"><Button label="저장" icon={<SaveSvg />} size="sm" variant="primary" type="submit" /><Button label="취소" size="sm" variant="ghost" type="button" onClick={() => setEditingId(null)} /></footer>
+        </form> : <>
+          <section className="tag-linked-section">
+            <h4>연결된 할일 · 남은 {openTodos.length}</h4>
+            {openTodos.length ? <ul className="tag-linked-list">{openTodos.map((todo) => <li key={todo.id}><strong>{todo.title}</strong>{todo.date && <time>{formatDate(todo.date)}</time>}{todo.primaryTagId === tag.id && <small>대표</small>}</li>)}</ul> : <p className="tag-empty-copy">남은 할일이 없습니다.</p>}
+          </section>
+          {doneTodos.length > 0 && <details className="tag-completed-list"><summary>완료 {doneTodos.length}개</summary><ul className="tag-linked-list">{doneTodos.map((todo) => <li key={todo.id}><strong>{todo.title}</strong>{todo.date && <time>{formatDate(todo.date)}</time>}</li>)}</ul></details>}
+        </>}
+      </section>}
+    </li>;
+  };
+
   return (
-    <section className="category-manager">
-      <h3>{title}</h3>
-      <ul className="category-list">
-        {categories.map((name) => <CategoryRow key={name} name={name} categories={categories} onRename={onRename} onDelete={onDelete} />)}
-      </ul>
-      {error && <p className="category-error" role="alert">{error}</p>}
-      <form className="category-add-row" onSubmit={(event) => void add(event)}>
-        <TextInput label="새 카테고리" value={newName} onChange={setNewName} />
+    <section className="tag-manager">
+      <form className="tag-create-form" onSubmit={(event) => void add(event)}>
+        <label className="tag-form-field"><span>새 태그</span><input className="tag-text-input" value={newName} maxLength={30} onChange={(event) => setNewName(event.currentTarget.value)} /></label>
+        <label className="tag-form-field"><span>색</span><select className="tag-select" value={newColor} onChange={(event) => setNewColor(event.currentTarget.value as TagColor)}>{TAG_COLOR_TOKENS.map((color) => <option key={color} value={color}>{tagColorLabels[color]}</option>)}</select></label>
         <Button label="추가" size="sm" variant="primary" type="submit" />
       </form>
+      <ul className="tag-list">{activeTags.map(renderTag)}</ul>
+      {archivedTags.length > 0 && <details className="archived-tags"><summary>보관된 태그 {archivedTags.length}</summary><ul className="tag-list">{archivedTags.map(renderTag)}</ul></details>}
     </section>
   );
 }
@@ -484,17 +488,17 @@ function CategoryManager({
 function SettingsDialog({
   data,
   onPrefs,
-  categoryActions,
+  tagActions,
   onReset,
   onClose,
 }: {
   data: PlannerState;
   onPrefs: (values: Partial<PlannerState["prefs"]>) => void;
-  categoryActions: CategoryActions;
+  tagActions: TagActions;
   onReset: () => void;
   onClose: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"theme" | "categories" | "other">("theme");
+  const [activeTab, setActiveTab] = useState<"theme" | "tags" | "other">("theme");
   const hidePetals = data.prefs.theme === "raze";
   const presetId = data.prefs.razePreset ?? "neon-city";
   const palette = resolveRazePalette(presetId, data.prefs.razeColors);
@@ -523,7 +527,7 @@ function SettingsDialog({
       <section className="settings-dialog-content">
         <header className="dialog-heading"><h2>설정</h2><Button label="닫기" variant="ghost" onClick={onClose} /></header>
         <nav className="settings-tabs" role="tablist" aria-label="설정 항목">
-          {([ ["theme", "테마"], ["categories", "카테고리"], ["other", "기타"] ] as const).map(([tab, label]) => (
+          {([ ["theme", "테마"], ["tags", "태그"], ["other", "기타"] ] as const).map(([tab, label]) => (
             <button key={tab} type="button" role="tab" id={"settings-tab-" + tab} aria-controls={"settings-panel-" + tab} aria-selected={activeTab === tab} className={activeTab === tab ? "is-selected" : ""} onClick={() => setActiveTab(tab)}>{label}</button>
           ))}
         </nav>
@@ -578,8 +582,8 @@ function SettingsDialog({
               </section>
             </section>}
           </section>}
-          {activeTab === "categories" && <section className="settings-section" aria-label="카테고리">
-            <CategoryManager title="카테고리" categories={data.categories} onAdd={categoryActions.addCategory} onRename={categoryActions.renameCategory} onDelete={categoryActions.deleteCategory} />
+          {activeTab === "tags" && <section className="settings-section" aria-label="태그">
+            <TagManager data={data} actions={tagActions} />
           </section>}
           {activeTab === "other" && <section className="settings-section">
             <h3>앱</h3>
@@ -634,7 +638,7 @@ export default function App() {
     <Theme theme={neutralTheme} mode={themeMode}>
       <>
         <Header data={data} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} />
-        {settingsOpen && <SettingsDialog data={data} onPrefs={planner.updatePrefs} categoryActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} />}
+        {settingsOpen && <SettingsDialog data={data} onPrefs={planner.updatePrefs} tagActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} />}
         {data.prefs.theme === "laze" && data.prefs.petals !== false && <Petals />}
         <main className="app-shell">
           {planner.error && <section className="api-error"><Banner status="error" title="저장하지 못했습니다" description={planner.error} /></section>}
