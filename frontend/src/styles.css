@@ -466,7 +466,7 @@ html[data-planner-theme="raze"] .calendar-cell.is-selected { box-shadow: none; }
     position: sticky;
     top: calc(68px + 0.75rem);
     align-self: start;
-    max-height: calc(100vh - 68px - 1.5rem);
+    max-height: var(--daily-side-max-height, calc(100vh - 68px - 1.5rem));
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -635,6 +635,24 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .routine-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0; border-bottom: 1px solid var(--color-border); }
 .routine-row:last-child { border-bottom: 0; }
 .daily-side .planner-panel { gap: 0.75rem; }
+@media (min-width: 801px) and (max-height: 900px) {
+  .daily-side { gap: 0.5rem; }
+  .daily-side .routine-panel,
+  .daily-side #daily-diary { gap: 0.45rem; padding: 0.7rem; }
+  .daily-side .routine-list { gap: 0.2rem; }
+  .daily-side .routine-row { padding: 0.15rem 0; }
+  .daily-side .quick-add { gap: 0.35rem; padding-top: 0.25rem; }
+  .daily-side #daily-diary textarea { height: 8rem; min-height: 8rem; }
+}
+@media (min-width: 801px) and (max-height: 820px) {
+  .daily-side { gap: 0.3rem; }
+  .daily-side .routine-panel,
+  .daily-side #daily-diary { gap: 0.35rem; padding: 0.55rem; }
+  .daily-side .routine-list { gap: 0.1rem; }
+  .daily-side .routine-row { padding: 0.05rem 0; }
+  .daily-side .quick-add { gap: 0.25rem; padding-top: 0.15rem; }
+  .daily-side #daily-diary textarea { height: 5.5rem; min-height: 5.5rem; }
+}
 
 .week-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem; }
 .week-day-cell {

@@ -463,12 +463,38 @@ export function DailyView({ data, actions }: { data: PlannerState; actions: Acti
   const [dragDraft, setDragDraft] = useState<DragDraft | null>(null);
   const [mobileMode, setMobileMode] = useState<"list" | "timeline">("list");
   const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 800px)").matches);
+  const dailySideRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 800px)");
     const sync = () => setIsMobile(media.matches);
     sync();
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
+  }, []);
+  useEffect(() => {
+    const side = dailySideRef.current;
+    if (!side) return;
+    const updateMaxHeight = () => {
+      if (!side.isConnected) return;
+      if (window.innerWidth <= 800) {
+        side.style.removeProperty("--daily-side-max-height");
+        return;
+      }
+      const available = window.innerHeight - side.getBoundingClientRect().top - 12;
+      side.style.setProperty("--daily-side-max-height", Math.max(0, available) + "px");
+    };
+    const viewTitle = side.closest(".daily-view")?.querySelector(".view-title");
+    const observer = viewTitle ? new ResizeObserver(updateMaxHeight) : null;
+    if (viewTitle && observer) observer.observe(viewTitle);
+    updateMaxHeight();
+    window.addEventListener("resize", updateMaxHeight);
+    window.addEventListener("scroll", updateMaxHeight, { passive: true });
+    void document.fonts.ready.then(updateMaxHeight);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", updateMaxHeight);
+      window.removeEventListener("scroll", updateMaxHeight);
+    };
   }, []);
   const jumpTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   const clearDragDraft = (id: string) => setDragDraft((currentDraft) => currentDraft?.id === id ? null : currentDraft);
@@ -485,7 +511,7 @@ export function DailyView({ data, actions }: { data: PlannerState; actions: Acti
     </nav>
     <section className={"daily-grid daily-mobile-" + mobileMode}>
       <Timeline data={data} actions={actions} date={date} dragDraft={dragDraft} setDragDraft={setDragDraft} />
-      <section className="daily-side">
+      <section className="daily-side" ref={dailySideRef}>
         <TodoSection data={data} actions={actions} date={date} includeTimed={isMobile && mobileMode === "list"} onTodoDragEnd={clearDragDraft} />
         <RoutineChecklist data={data} actions={actions} date={date} />
         <Diary data={data} actions={actions} date={date} />
