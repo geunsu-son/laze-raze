@@ -41,10 +41,56 @@ export interface Note {
   updatedAt: string;
 }
 
+export interface HealthPhoto {
+  id: string;
+  url: string;
+  name: string;
+}
+
+export interface HealthRecord {
+  id: string;
+  date: string;
+  time: string | null;
+  title: string;
+  content: string;
+  comment: string;
+  photos: HealthPhoto[];
+  externalId: string | null;
+  source: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Meal extends HealthRecord {
+  mealType: "아침" | "점심" | "저녁" | "간식";
+  kcal: number | null;
+}
+
+export interface Workout extends HealthRecord {
+  status: "예정" | "완료" | "스킵";
+  workoutKind: "와드" | "기타";
+}
+
+export interface InBody extends HealthRecord {
+  metrics: { weightKg?: number; muscleKg?: number; fatPct?: number } | null;
+}
+
+export interface HealthWeek {
+  week: string;
+  summary: string;
+  comment: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
 export interface PlannerState {
   schemaVersion: number;
   todos: Todo[];
   tags: Tag[];
+  meals: Meal[];
+  workouts: Workout[];
+  inbody: InBody[];
+  healthWeeks: Record<string, HealthWeek>;
   routines: Routine[];
   routineLogs: Record<string, Record<string, boolean>>;
   diaries: Record<string, Note>;
@@ -54,6 +100,7 @@ export interface PlannerState {
     view: "daily" | "weekly" | "monthly" | "components";
     todoView: "list" | "board";
     date: string;
+    kcalBaseline: number;
     petals?: boolean;
     razePreset?: "neon-city" | "teal-night" | "amber-navy";
     razeColors?: {

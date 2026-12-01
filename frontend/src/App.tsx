@@ -13,7 +13,7 @@ import { DailyView, MonthlyView, WeeklyView } from "./PlannerViews";
 import { RAZE_PRESETS, resolveRazePalette, type RazeColorOverrides } from "./razePalettes";
 import { TagChip } from "./TagChip";
 import { TAG_COLOR_PALETTES } from "./tagPalettes";
-import { TAG_COLOR_TOKENS, type PlannerState, type Tag, type TagColor, type Todo } from "./types";
+import { TAG_COLOR_TOKENS, type HealthPhoto, type HealthRecord, type InBody, type Meal, type PlannerState, type Tag, type TagColor, type Todo, type Workout } from "./types";
 
 type View = PlannerState["prefs"]["view"];
 
@@ -251,6 +251,48 @@ export function usePlanner() {
     }, 350));
   };
 
+  const saveHealthRecord = async <T extends HealthRecord>(collection: "meals" | "workouts" | "inbody", id: string | null, method: "POST" | "PATCH", fields: Partial<T>) => {
+    try {
+      const path = id ? `/api/${collection}/${encodeURIComponent(id)}` : `/api/${collection}`;
+      const record = await queuedRequest<T>(path, { method, body: JSON.stringify(fields) });
+      setData((previous) => {
+        if (!previous) return previous;
+        const records = previous[collection] as unknown as T[];
+        const exists = records.some((item) => item.id === record.id);
+        return { ...previous, [collection]: exists ? records.map((item) => item.id === record.id ? record : item) : [...records, record] } as PlannerState;
+      });
+      setError("");
+      setSaveStatus("저장됨");
+      return record;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "건강 기록을 저장하지 못했습니다.");
+      setSaveStatus("저장 실패");
+      void reload();
+      return null;
+    }
+  };
+
+  const removeHealthRecord = (collection: "meals" | "workouts" | "inbody", id: string) => runRequest(`/api/${collection}/${encodeURIComponent(id)}`, "DELETE", {}, () => {
+    setData((previous) => previous ? { ...previous, [collection]: previous[collection].filter((item) => item.id !== id) } as PlannerState : previous);
+  });
+
+  const uploadHealthPhoto = async (file: File): Promise<HealthPhoto | null> => {
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const response = await fetch("/api/media", { method: "POST", body: form, cache: "no-store" });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { detail?: string } | null;
+        throw new Error(body?.detail || `요청 실패 (${response.status})`);
+      }
+      return await response.json() as HealthPhoto;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "사진을 업로드하지 못했습니다.");
+      setSaveStatus("저장 실패");
+      return null;
+    }
+  };
+
   const reset = async () => {
     noteTimers.current.forEach((timer) => window.clearTimeout(timer));
     noteTimers.current.clear();
@@ -282,6 +324,16 @@ export function usePlanner() {
     toggleRoutine,
     deleteRoutine,
     saveNote,
+    addMeal: (fields: Partial<Meal>) => saveHealthRecord<Meal>("meals", null, "POST", fields),
+    patchMeal: (id: string, fields: Partial<Meal>) => saveHealthRecord<Meal>("meals", id, "PATCH", fields),
+    deleteMeal: (id: string) => removeHealthRecord("meals", id),
+    addWorkout: (fields: Partial<Workout>) => saveHealthRecord<Workout>("workouts", null, "POST", fields),
+    patchWorkout: (id: string, fields: Partial<Workout>) => saveHealthRecord<Workout>("workouts", id, "PATCH", fields),
+    deleteWorkout: (id: string) => removeHealthRecord("workouts", id),
+    addInBody: (fields: Partial<InBody>) => saveHealthRecord<InBody>("inbody", null, "POST", fields),
+    patchInBody: (id: string, fields: Partial<InBody>) => saveHealthRecord<InBody>("inbody", id, "PATCH", fields),
+    deleteInBody: (id: string) => removeHealthRecord("inbody", id),
+    uploadHealthPhoto,
     reset,
   };
 }
@@ -499,6 +551,8 @@ function SettingsDialog({
   onClose: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<"theme" | "tags" | "other">("theme");
+  const [baselineInput, setBaselineInput] = useState(String(data.prefs.kcalBaseline ?? 2200));
+  const [baselineError, setBaselineError] = useState("");
   const hidePetals = data.prefs.theme === "raze";
   const presetId = data.prefs.razePreset ?? "neon-city";
   const palette = resolveRazePalette(presetId, data.prefs.razeColors);
@@ -596,6 +650,20 @@ function SettingsDialog({
                 }
               }} />
             </section>
+            <form className="settings-baseline-form" onSubmit={(event) => {
+              event.preventDefault();
+              const baseline = Number(baselineInput);
+              if (!Number.isInteger(baseline) || baseline < 1000 || baseline > 5000) {
+                setBaselineError("하루 기준은 1,000~5,000 사이의 정수여야 합니다.");
+                return;
+              }
+              setBaselineError("");
+              onPrefs({ kcalBaseline: baseline });
+            }}>
+              <label className="planner-date-field"><span>하루 kcal 기준</span><input className="planner-date-control" aria-label="하루 kcal 기준" type="number" min={1000} max={5000} step={1} value={baselineInput} onChange={(event) => { setBaselineInput(event.currentTarget.value); setBaselineError(""); }} /></label>
+              <Button label="기준 저장" type="submit" variant="secondary" />
+              {baselineError && <p className="settings-baseline-error" role="alert">{baselineError}</p>}
+            </form>
           </section>}
         </section>
       </section>

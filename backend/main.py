@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import hmac
+import ipaddress
 import json
 import math
 import os
@@ -14,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
@@ -22,6 +24,8 @@ from fastapi.responses import FileResponse, JSONResponse
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 STATE_PATH = DATA_DIR / "planner.json"
+MEDIA_DIR = DATA_DIR / "media"
+MAX_MEDIA_BYTES = 10 * 1024 * 1024
 DIST_DIR = ROOT_DIR / "frontend" / "dist"
 KST = ZoneInfo("Asia/Seoul")
 _lock = threading.RLock()
@@ -167,6 +171,8 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
     normalized = copy.deepcopy(value)
     prefs = normalized.get("prefs")
     if isinstance(prefs, dict):
+        baseline = prefs.get("kcalBaseline", 2200)
+        prefs["kcalBaseline"] = baseline if isinstance(baseline, int) and not isinstance(baseline, bool) and 1000 <= baseline <= 5000 else 2200
         if not isinstance(prefs.get("razePreset"), str) or prefs.get("razePreset") not in RAZE_PRESETS:
             prefs["razePreset"] = "neon-city"
         colors = prefs.get("razeColors", {})
@@ -344,7 +350,12 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
             if tag["id"] in category_tag_ids:
                 tag["archived"] = tag["id"] not in used_tag_ids
     normalized["tags"] = tags
-    normalized["schemaVersion"] = max(schema_version, 2)
+    for collection in ("meals", "workouts", "inbody"):
+        if not isinstance(normalized.get(collection), list):
+            normalized[collection] = []
+    if not isinstance(normalized.get("healthWeeks"), dict):
+        normalized["healthWeeks"] = {}
+    normalized["schemaVersion"] = max(schema_version, 3)
     normalized["events"] = remaining_events
     for event in remaining_events:
         if isinstance(event, dict):
@@ -361,6 +372,10 @@ def public_state(value: dict[str, Any]) -> dict[str, Any]:
         "schemaVersion": value["schemaVersion"],
         "todos": copy.deepcopy(value["todos"]),
         "tags": copy.deepcopy(value["tags"]),
+        "meals": copy.deepcopy(value["meals"]),
+        "workouts": copy.deepcopy(value["workouts"]),
+        "inbody": copy.deepcopy(value["inbody"]),
+        "healthWeeks": copy.deepcopy(value["healthWeeks"]),
         "events": [],
         "routines": copy.deepcopy(value["routines"]),
         "routineLogs": copy.deepcopy(value["routineLogs"]),
@@ -386,13 +401,13 @@ def write_state(value: dict[str, Any]) -> None:
             os.unlink(temp_name)
 
 
-def backup_state() -> None:
+def backup_state(prefix: str = "planner-migration") -> None:
     if not STATE_PATH.is_file():
         return
     backup_dir = DATA_DIR / "backups"
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(KST).strftime("%Y%m%d-%H%M%S")
-    shutil.copy2(STATE_PATH, backup_dir / f"planner-migration-{stamp}.json")
+    shutil.copy2(STATE_PATH, backup_dir / f"{prefix}-{stamp}.json")
 
 
 def read_initial_state() -> dict[str, Any]:
@@ -402,7 +417,10 @@ def read_initial_state() -> dict[str, Any]:
         if valid_state(value):
             normalized = normalize_state(value)
             if normalized != value:
-                backup_state()
+                if value.get("schemaVersion") == 2 and normalized["schemaVersion"] == 3:
+                    backup_state("planner-pre-health")
+                else:
+                    backup_state()
                 write_state(normalized)
             return normalized
     except (OSError, json.JSONDecodeError):
@@ -427,10 +445,45 @@ app.add_middleware(
 
 @app.middleware("http")
 async def no_store_api(request: Request, call_next):
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        token = configured_api_token()
+        if token:
+            supplied = request.headers.get("X-Laze-Token")
+            client_host = request.client.host if request.client else ""
+            if not write_request_authorized(token, supplied, client_host):
+                return JSONResponse(status_code=401, content={"detail": "쓰기 요청에 유효한 X-Laze-Token이 필요합니다."})
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def configured_api_token() -> str | None:
+    environment_token = os.environ.get("LAZE_TOKEN")
+    if environment_token:
+        return environment_token
+    try:
+        config = json.loads((DATA_DIR / "config.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    token = config.get("apiToken") if isinstance(config, dict) else None
+    return token if isinstance(token, str) and token else None
+
+
+def is_trusted_client(host: str) -> bool:
+    try:
+        address = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
+def write_request_authorized(token: str | None, supplied: str | None, host: str) -> bool:
+    if not token:
+        return True
+    if supplied is not None:
+        return hmac.compare_digest(supplied, token)
+    return is_trusted_client(host)
 
 
 def state_copy() -> dict[str, Any]:
@@ -460,6 +513,174 @@ def update_state(change) -> dict[str, Any]:
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
+
+
+MEAL_TYPES = {"아침", "점심", "저녁", "간식"}
+WORKOUT_STATUSES = {"예정", "완료", "스킵"}
+WORKOUT_KINDS = {"와드", "기타"}
+HEALTH_COMMON_FIELDS = {"date", "time", "title", "content", "comment", "photos", "externalId", "source"}
+HEALTH_FIELDS = {
+    "meals": HEALTH_COMMON_FIELDS | {"mealType", "kcal"},
+    "workouts": HEALTH_COMMON_FIELDS | {"status", "workoutKind"},
+    "inbody": HEALTH_COMMON_FIELDS | {"metrics"},
+}
+
+
+def normalize_health_record(kind: str, payload: dict[str, Any], existing: dict[str, Any] | None = None) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
+    values = {key: value for key, value in payload.items() if key in HEALTH_FIELDS[kind]}
+    item = {**(existing or {}), **values}
+    item_date = item.get("date")
+    if not isinstance(item_date, str):
+        raise HTTPException(status_code=422, detail="날짜는 YYYY-MM-DD 형식이어야 합니다.")
+    item_date = require_date(item_date)
+    item_time = item.get("time")
+    if item_time in (None, ""):
+        item_time = None
+    elif not isinstance(item_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", item_time):
+        raise HTTPException(status_code=422, detail="시간은 HH:MM 또는 null이어야 합니다.")
+    title = item.get("title", "인바디" if kind == "inbody" else "")
+    if not isinstance(title, str) or not title.strip():
+        raise HTTPException(status_code=422, detail="제목이 필요합니다.")
+    content = item.get("content", "")
+    comment = item.get("comment", "")
+    if not isinstance(content, str) or not isinstance(comment, str):
+        raise HTTPException(status_code=422, detail="내용과 코멘트는 문자열이어야 합니다.")
+    photos = item.get("photos", [])
+    if not isinstance(photos, list) or any(
+        not isinstance(photo, dict) or any(not isinstance(photo.get(key), str) or not photo[key] for key in ("id", "url", "name"))
+        for photo in photos
+    ):
+        raise HTTPException(status_code=422, detail="photos는 id, url, name이 있는 객체 배열이어야 합니다.")
+    external_id = item.get("externalId")
+    if external_id == "":
+        external_id = None
+    if external_id is not None and not isinstance(external_id, str):
+        raise HTTPException(status_code=422, detail="externalId는 문자열 또는 null이어야 합니다.")
+    source = item.get("source", "ui")
+    if not isinstance(source, str) or not source.strip():
+        raise HTTPException(status_code=422, detail="source는 비어 있지 않은 문자열이어야 합니다.")
+    stamp = now_kst()
+    normalized = {
+        "id": existing["id"] if existing else new_id({"meals": "meal", "workouts": "wo", "inbody": "ib"}[kind]),
+        "date": item_date,
+        "time": item_time,
+        "title": title.strip(),
+        "content": content,
+        "comment": comment,
+        "photos": [{key: photo[key] for key in ("id", "url", "name")} for photo in photos],
+        "externalId": external_id,
+        "source": source.strip(),
+        "createdAt": existing.get("createdAt", stamp) if existing else stamp,
+        "updatedAt": stamp,
+    }
+    if kind == "meals":
+        meal_type = item.get("mealType", "간식")
+        kcal = item.get("kcal")
+        if not isinstance(meal_type, str) or meal_type not in MEAL_TYPES:
+            raise HTTPException(status_code=422, detail="mealType은 아침, 점심, 저녁, 간식 중 하나여야 합니다.")
+        if kcal is not None and (isinstance(kcal, bool) or not isinstance(kcal, int) or not 0 <= kcal <= 5000):
+            raise HTTPException(status_code=422, detail="kcal은 0~5000 정수 또는 null이어야 합니다.")
+        normalized.update({"mealType": meal_type, "kcal": kcal})
+    elif kind == "workouts":
+        status = item.get("status", "예정")
+        workout_kind = item.get("workoutKind", "기타")
+        if not isinstance(status, str) or status not in WORKOUT_STATUSES:
+            raise HTTPException(status_code=422, detail="status는 예정, 완료, 스킵 중 하나여야 합니다.")
+        if not isinstance(workout_kind, str) or workout_kind not in WORKOUT_KINDS:
+            raise HTTPException(status_code=422, detail="workoutKind은 와드 또는 기타여야 합니다.")
+        normalized.update({"status": status, "workoutKind": workout_kind})
+    else:
+        metrics = item.get("metrics")
+        if metrics is not None:
+            metric_keys = {"weightKg", "muscleKg", "fatPct"}
+            if not isinstance(metrics, dict) or any(key not in metric_keys for key in metrics):
+                raise HTTPException(status_code=422, detail="metrics에는 weightKg, muscleKg, fatPct만 사용할 수 있습니다.")
+            if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) for value in metrics.values()):
+                raise HTTPException(status_code=422, detail="인바디 수치는 유한한 숫자여야 합니다.")
+            metrics = {key: value for key, value in metrics.items()}
+        normalized["metrics"] = metrics
+    return normalized
+
+
+def filtered_health_records(collection: str, item_date: str | None, date_from: str | None, date_to: str | None, status: str | None = None) -> list[dict[str, Any]]:
+    if item_date:
+        require_date(item_date)
+    if date_from:
+        require_date(date_from)
+    if date_to:
+        require_date(date_to)
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=422, detail="from은 to보다 늦을 수 없습니다.")
+    if status is not None and status not in WORKOUT_STATUSES:
+        raise HTTPException(status_code=422, detail="지원하지 않는 운동 상태입니다.")
+    rows = [
+        row for row in state_copy()[collection]
+        if (not item_date or row["date"] == item_date)
+        and (not date_from or row["date"] >= date_from)
+        and (not date_to or row["date"] <= date_to)
+        and (status is None or row.get("status") == status)
+    ]
+    return sorted(rows, key=lambda row: (row["date"], row.get("time") or "", row["id"]))
+
+
+def create_or_upsert_health_record(collection: str, payload: dict[str, Any], response: Response) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
+    external_id = payload.get("externalId")
+    record_id = ""
+    created = True
+
+    def change(data: dict[str, Any]) -> None:
+        nonlocal record_id, created
+        rows = data[collection]
+        existing = next((row for row in rows if external_id and row.get("externalId") == external_id), None)
+        item = normalize_health_record(collection, payload, existing)
+        record_id = item["id"]
+        created = existing is None
+        if existing is None:
+            rows.append(item)
+        else:
+            rows[rows.index(existing)] = item
+
+    result = update_state(change)
+    response.status_code = 201 if created else 200
+    return next(row for row in result[collection] if row["id"] == record_id)
+
+
+def patch_health_record(collection: str, item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
+    def change(data: dict[str, Any]) -> None:
+        rows = data[collection]
+        existing = next((row for row in rows if row.get("id") == item_id), None)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="건강 기록을 찾을 수 없습니다.")
+        rows[rows.index(existing)] = normalize_health_record(collection, payload, existing)
+    result = update_state(change)
+    return next(row for row in result[collection] if row["id"] == item_id)
+
+
+def delete_health_record(collection: str, item_id: str) -> None:
+    def change(data: dict[str, Any]) -> None:
+        rows = data[collection]
+        before = len(rows)
+        data[collection] = [row for row in rows if row.get("id") != item_id]
+        if len(data[collection]) == before:
+            raise HTTPException(status_code=404, detail="건강 기록을 찾을 수 없습니다.")
+
+    update_state(change)
+
+
+def require_iso_week(value: str) -> tuple[str, date]:
+    if not re.fullmatch(r"\d{4}-W\d{2}", value):
+        raise HTTPException(status_code=422, detail="주 키는 YYYY-Www 형식이어야 합니다.")
+    try:
+        monday = date.fromisocalendar(int(value[:4]), int(value[-2:]), 1)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="유효하지 않은 ISO 주입니다.") from exc
+    return value, monday
 
 
 def normalized_todo_tags(tag_ids: Any, primary_tag_id: Any, tags: list[dict[str, Any]], primary_supplied: bool) -> tuple[list[str], str | None]:
@@ -550,6 +771,158 @@ def health() -> dict[str, bool]:
 @app.get("/api/state")
 def get_state() -> dict[str, Any]:
     return public_state(state_copy())
+
+
+@app.get("/api/meals")
+def get_meals(date: str | None = None, date_from: str | None = Query(default=None, alias="from"), to: str | None = None) -> list[dict[str, Any]]:
+    return filtered_health_records("meals", date, date_from, to)
+
+
+@app.post("/api/meals", status_code=201)
+def create_meal(payload: dict[str, Any], response: Response) -> dict[str, Any]:
+    return create_or_upsert_health_record("meals", payload, response)
+
+
+@app.patch("/api/meals/{item_id}")
+def edit_meal(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return patch_health_record("meals", item_id, payload)
+
+
+@app.delete("/api/meals/{item_id}")
+def remove_meal(item_id: str) -> dict[str, bool]:
+    delete_health_record("meals", item_id)
+    return {"ok": True}
+
+
+@app.get("/api/workouts")
+def get_workouts(date: str | None = None, date_from: str | None = Query(default=None, alias="from"), to: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+    return filtered_health_records("workouts", date, date_from, to, status)
+
+
+@app.post("/api/workouts", status_code=201)
+def create_workout(payload: dict[str, Any], response: Response) -> dict[str, Any]:
+    return create_or_upsert_health_record("workouts", payload, response)
+
+
+@app.patch("/api/workouts/{item_id}")
+def edit_workout(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return patch_health_record("workouts", item_id, payload)
+
+
+@app.delete("/api/workouts/{item_id}")
+def remove_workout(item_id: str) -> dict[str, bool]:
+    delete_health_record("workouts", item_id)
+    return {"ok": True}
+
+
+@app.get("/api/inbody")
+def get_inbody(date: str | None = None, date_from: str | None = Query(default=None, alias="from"), to: str | None = None) -> list[dict[str, Any]]:
+    return filtered_health_records("inbody", date, date_from, to)
+
+
+@app.post("/api/inbody", status_code=201)
+def create_inbody(payload: dict[str, Any], response: Response) -> dict[str, Any]:
+    return create_or_upsert_health_record("inbody", payload, response)
+
+
+@app.patch("/api/inbody/{item_id}")
+def edit_inbody(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return patch_health_record("inbody", item_id, payload)
+
+
+@app.delete("/api/inbody/{item_id}")
+def remove_inbody(item_id: str) -> dict[str, bool]:
+    delete_health_record("inbody", item_id)
+    return {"ok": True}
+
+
+@app.get("/api/health-weeks/{week}")
+def get_health_week(week: str) -> dict[str, Any]:
+    week, _ = require_iso_week(week)
+    record = state_copy()["healthWeeks"].get(week)
+    return record or {"week": week, "summary": "", "comment": "", "createdAt": None, "updatedAt": None}
+
+
+@app.put("/api/health-weeks/{week}")
+def put_health_week(week: str, payload: dict[str, Any]) -> dict[str, Any]:
+    week, _ = require_iso_week(week)
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
+    summary = payload.get("summary", "")
+    comment = payload.get("comment", "")
+    if not isinstance(summary, str) or not isinstance(comment, str):
+        raise HTTPException(status_code=422, detail="summary와 comment는 문자열이어야 합니다.")
+    record: dict[str, Any] = {}
+
+    def change(data: dict[str, Any]) -> None:
+        nonlocal record
+        previous = data["healthWeeks"].get(week, {})
+        stamp = now_kst()
+        record = {
+            "week": week,
+            "summary": summary,
+            "comment": comment,
+            "createdAt": previous.get("createdAt", stamp),
+            "updatedAt": stamp,
+        }
+        data["healthWeeks"][week] = record
+
+    update_state(change)
+    return record
+
+
+@app.get("/api/health-overview")
+def health_overview(week: str) -> dict[str, Any]:
+    week, monday = require_iso_week(week)
+    sunday = monday + timedelta(days=6)
+    start, end = monday.isoformat(), sunday.isoformat()
+    data = state_copy()
+    meals = filtered_health_records("meals", None, start, end)
+    workouts = filtered_health_records("workouts", None, start, end)
+    inbody = filtered_health_records("inbody", None, start, end)
+    days = []
+    for offset in range(7):
+        day = (monday + timedelta(days=offset)).isoformat()
+        day_meals = [meal for meal in meals if meal["date"] == day]
+        days.append({"date": day, "kcal": sum(meal["kcal"] or 0 for meal in day_meals), "meals": len(day_meals)})
+    return {
+        "week": week,
+        "baseline": data["prefs"].get("kcalBaseline", 2200),
+        "days": days,
+        "meals": meals,
+        "workouts": workouts,
+        "inbody": inbody,
+        "healthWeek": data["healthWeeks"].get(week) or {"week": week, "summary": "", "comment": "", "createdAt": None, "updatedAt": None},
+    }
+
+
+@app.post("/api/media", status_code=201)
+async def upload_media(file: UploadFile = File(...)) -> dict[str, str]:
+    media_types = {"image/jpeg": (".jpg", lambda raw: raw.startswith(b"\xff\xd8\xff")), "image/png": (".png", lambda raw: raw.startswith(b"\x89PNG\r\n\x1a\n")), "image/webp": (".webp", lambda raw: raw.startswith(b"RIFF") and raw[8:12] == b"WEBP")}
+    image = media_types.get((file.content_type or "").lower())
+    if image is None:
+        raise HTTPException(status_code=415, detail="JPEG, PNG, WebP 이미지만 업로드할 수 있습니다.")
+    content = await file.read(MAX_MEDIA_BYTES + 1)
+    if not content or len(content) > MAX_MEDIA_BYTES:
+        raise HTTPException(status_code=413, detail="이미지는 10MB 이하여야 합니다.")
+    extension, matches_signature = image
+    if not matches_signature(content):
+        raise HTTPException(status_code=415, detail="파일 내용이 이미지 형식과 일치하지 않습니다.")
+    MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    file_name = uuid.uuid4().hex + extension
+    (MEDIA_DIR / file_name).write_bytes(content)
+    return {"id": "media_" + file_name.rsplit(".", 1)[0], "url": "/media/" + file_name, "name": Path(file.filename or "image").name}
+
+
+@app.get("/media/{file_name:path}")
+def get_media(file_name: str) -> FileResponse:
+    if not re.fullmatch(r"[0-9a-f]{32}\.(?:jpg|png|webp)", file_name):
+        raise HTTPException(status_code=404, detail="이미지를 찾을 수 없습니다.")
+    path = (MEDIA_DIR / file_name).resolve()
+    if path.parent != MEDIA_DIR.resolve() or not path.is_file():
+        raise HTTPException(status_code=404, detail="이미지를 찾을 수 없습니다.")
+    media_type = {".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}[path.suffix]
+    return FileResponse(path, media_type=media_type)
 
 
 @app.get("/api/tags")
@@ -776,7 +1149,7 @@ def put_weekly_note(week: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.put("/api/prefs")
 def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"theme", "view", "todoView", "date", "petals", "razePreset", "razeColors"}
+    allowed = {"theme", "view", "todoView", "date", "petals", "razePreset", "razeColors", "kcalBaseline"}
     values = {key: value for key, value in payload.items() if key in allowed}
     if "theme" in values and values["theme"] not in {"laze", "raze"}:
         raise HTTPException(status_code=422, detail="theme 값은 laze 또는 raze여야 합니다.")
@@ -786,6 +1159,8 @@ def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="todoView 값은 list 또는 board여야 합니다.")
     if "date" in values:
         require_date(str(values["date"]))
+    if "kcalBaseline" in values and (isinstance(values["kcalBaseline"], bool) or not isinstance(values["kcalBaseline"], int) or not 1000 <= values["kcalBaseline"] <= 5000):
+        raise HTTPException(status_code=422, detail="kcalBaseline은 1000~5000 정수여야 합니다.")
     if "razePreset" in values and (not isinstance(values["razePreset"], str) or values["razePreset"] not in RAZE_PRESETS):
         raise HTTPException(status_code=422, detail="지원하지 않는 razePreset입니다.")
     if "razeColors" in values:
