@@ -11,7 +11,8 @@ import { formatDate, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, to
 import { ComponentGallery } from "./ComponentGallery";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { DailyView, MonthlyView, WeeklyView } from "./PlannerViews";
-import type { PlannerState, ScheduleItem, Todo } from "./types";
+import { RAZE_PRESETS, resolveRazePalette, type RazeColorOverrides } from "./razePalettes";
+import type { PlannerState, Todo } from "./types";
 
 type View = PlannerState["prefs"]["view"];
 
@@ -60,10 +61,34 @@ export function usePlanner() {
 
   useEffect(() => {
     if (!data) return;
-    document.documentElement.dataset.plannerTheme = data.prefs.theme;
+    const root = document.documentElement;
+    root.dataset.plannerTheme = data.prefs.theme;
+    const palette = resolveRazePalette(data.prefs.razePreset, data.prefs.razeColors);
+    const razeVariables = ["bg", "surface", "popover", "border", "border-strong", "primary", "secondary", "tertiary", "warning", "text", "muted", "disabled", "accent-bg", "on-accent"];
+    if (data.prefs.theme === "raze") {
+      const tokens = {
+        bg: palette.bg,
+        surface: palette.surface,
+        popover: palette.popover,
+        border: palette.border,
+        "border-strong": palette.borderStrong,
+        primary: palette.primary,
+        secondary: palette.secondary,
+        tertiary: palette.tertiary,
+        warning: palette.warning,
+        text: palette.text,
+        muted: palette.muted,
+        disabled: palette.disabled,
+        "accent-bg": palette.accentBg,
+        "on-accent": palette.onAccent,
+      };
+      Object.entries(tokens).forEach(([key, value]) => root.style.setProperty(`--raze-${key}`, value));
+    } else {
+      razeVariables.forEach((key) => root.style.removeProperty(`--raze-${key}`));
+    }
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (themeColor) themeColor.content = data.prefs.theme === "raze" ? "#0D1017" : "#FAF5EE";
-  }, [data?.prefs.theme]);
+    if (themeColor) themeColor.content = data.prefs.theme === "raze" ? palette.bg : "#FAF5EE";
+  }, [data?.prefs.theme, data?.prefs.razePreset, data?.prefs.razeColors]);
 
   const runRequest = async <T,>(path: string, method: string, body: unknown, onSuccess?: (result: T) => void) => {
     setSaveStatus("저장 중");
@@ -102,14 +127,11 @@ export function usePlanner() {
     }
   };
 
-  const addTodoCategory = (name: string) => updateCategories("/api/todo-categories", "POST", { name });
-  const renameTodoCategory = (from: string, to: string) => updateCategories("/api/todo-categories", "PATCH", { from, to });
-  const deleteTodoCategory = (name: string) => updateCategories("/api/todo-categories", "DELETE", { name });
-  const addScheduleCategory = (name: string) => updateCategories("/api/schedule-categories", "POST", { name });
-  const renameScheduleCategory = (from: string, to: string) => updateCategories("/api/schedule-categories", "PATCH", { from, to });
-  const deleteScheduleCategory = (name: string) => updateCategories("/api/schedule-categories", "DELETE", { name });
+  const addCategory = (name: string) => updateCategories("/api/categories", "POST", { name });
+  const renameCategory = (from: string, to: string) => updateCategories("/api/categories", "PATCH", { from, to });
+  const deleteCategory = (name: string) => updateCategories("/api/categories", "DELETE", { name });
 
-  const addTodo = async (fields: Pick<Todo, "title" | "date" | "category" | "priority"> & Partial<Pick<Todo, "notes">>) => {
+  const addTodo = async (fields: Pick<Todo, "title" | "category" | "priority"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo">>) => {
     const created = await queuedRequest<Todo>("/api/todos", { method: "POST", body: JSON.stringify(fields) }).catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "할 일을 추가하지 못했습니다.");
       setSaveStatus("저장 실패");
@@ -123,42 +145,29 @@ export function usePlanner() {
   };
 
   const patchTodo = (id: string, changes: Partial<Todo>) => {
+    const optimistic = { ...changes, updatedAt: timestampKst() };
+    if (typeof changes.done === "boolean") optimistic.completedAt = changes.done ? timestampKst() : null;
     setData((previous) => previous ? {
       ...previous,
-      todos: previous.todos.map((todo) => todo.id === id ? { ...todo, ...changes } : todo),
+      todos: previous.todos.map((todo) => todo.id === id ? { ...todo, ...optimistic } : todo),
     } : previous);
-    void runRequest(`/api/todos/${encodeURIComponent(id)}`, "PATCH", changes);
+    void runRequest<Todo>(`/api/todos/${encodeURIComponent(id)}`, "PATCH", changes, (saved) => {
+      setData((previous) => previous ? {
+        ...previous,
+        todos: previous.todos.map((todo) => {
+          if (todo.id !== id) return todo;
+          const merged = { ...todo, ...saved };
+          if (!Object.prototype.hasOwnProperty.call(saved, "startTime") && Object.prototype.hasOwnProperty.call(changes, "startTime")) merged.startTime = changes.startTime;
+          if (!Object.prototype.hasOwnProperty.call(saved, "durationMin") && Object.prototype.hasOwnProperty.call(changes, "durationMin")) merged.durationMin = changes.durationMin;
+          return merged;
+        }),
+      } : previous);
+    });
   };
 
   const deleteTodo = (id: string) => {
     setData((previous) => previous ? { ...previous, todos: previous.todos.filter((todo) => todo.id !== id) } : previous);
     void runRequest(`/api/todos/${encodeURIComponent(id)}`, "DELETE", {});
-  };
-
-  const addEvent = async (fields: Pick<ScheduleItem, "title" | "date" | "start" | "end" | "tag"> & Partial<Pick<ScheduleItem, "notes">>) => {
-    const created = await queuedRequest<ScheduleItem>("/api/schedule", { method: "POST", body: JSON.stringify(fields) }).catch((reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : "일정을 추가하지 못했습니다.");
-      setSaveStatus("저장 실패");
-      return null;
-    });
-    if (!created) return false;
-    setData((previous) => previous ? { ...previous, events: [...previous.events, created] } : previous);
-    setError("");
-    setSaveStatus("저장됨");
-    return true;
-  };
-
-  const patchEvent = (id: string, changes: Partial<ScheduleItem>) => {
-    setData((previous) => previous ? {
-      ...previous,
-      events: previous.events.map((event) => event.id === id ? { ...event, ...changes } : event),
-    } : previous);
-    void runRequest(`/api/schedule/${encodeURIComponent(id)}`, "PATCH", changes);
-  };
-
-  const deleteEvent = (id: string) => {
-    setData((previous) => previous ? { ...previous, events: previous.events.filter((event) => event.id !== id) } : previous);
-    void runRequest(`/api/schedule/${encodeURIComponent(id)}`, "DELETE", {});
   };
 
   const addRoutine = async (name: string) => {
@@ -247,18 +256,12 @@ export function usePlanner() {
     saveStatus,
     reload,
     updatePrefs,
-    addTodoCategory,
-    renameTodoCategory,
-    deleteTodoCategory,
-    addScheduleCategory,
-    renameScheduleCategory,
-    deleteScheduleCategory,
+    addCategory,
+    renameCategory,
+    deleteCategory,
     addTodo,
     patchTodo,
     deleteTodo,
-    addEvent,
-    patchEvent,
-    deleteEvent,
     addRoutine,
     toggleRoutine,
     deleteRoutine,
@@ -283,11 +286,10 @@ function Header({
   const date = data.prefs.date;
   const today = todayKst();
   const todayTodos = data.todos.filter((todo) => todo.date === today);
-  const todayEvents = data.events.filter((event) => event.date === today);
-  const total = todayTodos.length + todayEvents.length;
-  const completed = todayTodos.filter((todo) => todo.status === "완료").length + todayEvents.filter((event) => event.done).length;
+  const total = todayTodos.length;
+  const completed = todayTodos.filter((todo) => todo.done).length;
   const completion = total ? Math.round((completed / total) * 100) : 0;
-  const remaining = todayEvents.filter((event) => !event.done).length;
+  const remaining = todayTodos.filter((todo) => !todo.done).length;
   const hidePetals = data.prefs.theme === "raze";
   const prevNext = (direction: -1 | 1) => {
     if (data.prefs.view === "monthly") onPrefs({ date: shiftMonth(date, direction) });
@@ -332,7 +334,7 @@ function Header({
         </nav>
         <section className="header-metrics" aria-label="오늘 요약">
           <p className="stat-pill"><small>완료율</small><strong>{completion}%</strong></p>
-          <p className="stat-pill"><small>남은 일정</small><strong>{remaining}건</strong></p>
+          <p className="stat-pill"><small>남은 할일</small><strong>{remaining}건</strong></p>
         </section>
         <Button
           label={data.prefs.theme === "laze" ? "🌸 Laze" : "⚡ Raze"}
@@ -367,9 +369,16 @@ function Header({
 }
 
 type CategoryActions = Pick<ReturnType<typeof usePlanner>,
-  "addTodoCategory" | "renameTodoCategory" | "deleteTodoCategory" |
-  "addScheduleCategory" | "renameScheduleCategory" | "deleteScheduleCategory"
+  "addCategory" | "renameCategory" | "deleteCategory"
 >;
+
+function TrashSvg() {
+  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M8 6V4h8v2m3 0-.9 14H5.9L5 6m4 4v6m6-6v6" /></svg>;
+}
+
+function SaveSvg() {
+  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8" /></svg>;
+}
 
 function CategoryRow({
   name,
@@ -413,9 +422,9 @@ function CategoryRow({
   return (
     <li>
       <section className="category-row">
-        <TextInput label={name} value={value} onChange={setValue} />
-        <Button label="저장" size="sm" variant="secondary" onClick={() => void save()} />
-        <Button label="삭제" size="sm" variant="ghost" onClick={() => void remove()} />
+        <input className="category-name-input" aria-label={name + " 카테고리"} value={value} onChange={(event) => setValue(event.currentTarget.value)} />
+        <Button label="저장" icon={<SaveSvg />} isIconOnly size="sm" variant="secondary" onClick={() => void save()} />
+        <Button label="삭제" icon={<TrashSvg />} isIconOnly size="sm" variant="ghost" onClick={() => void remove()} />
       </section>
       {error && <p className="category-error" role="alert">{error}</p>}
     </li>
@@ -485,13 +494,41 @@ function SettingsDialog({
   onReset: () => void;
   onClose: () => void;
 }) {
+  const [activeTab, setActiveTab] = useState<"theme" | "categories" | "other">("theme");
   const hidePetals = data.prefs.theme === "raze";
+  const presetId = data.prefs.razePreset ?? "neon-city";
+  const palette = resolveRazePalette(presetId, data.prefs.razeColors);
+  const colorValues = {
+    bg: palette.bg,
+    card: palette.surface,
+    border: palette.border,
+    primary: palette.primary,
+    secondary: palette.secondary,
+    tertiary: palette.tertiary,
+    text: palette.text,
+  } satisfies Record<keyof RazeColorOverrides, string>;
+  const colorLabels: Record<keyof RazeColorOverrides, string> = {
+    bg: "배경",
+    card: "카드",
+    border: "테두리",
+    primary: "메인 강조",
+    secondary: "보조 강조",
+    tertiary: "3차 강조",
+    text: "텍스트",
+  };
+  const tabId = "settings-tab-" + activeTab;
+  const panelId = "settings-panel-" + activeTab;
   return (
     <Dialog isOpen aria-label="설정" onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4} style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <section className="settings-dialog-content">
         <header className="dialog-heading"><h2>설정</h2><Button label="닫기" variant="ghost" onClick={onClose} /></header>
-        <section className="settings-dialog-body">
-          <section className="settings-section">
+        <nav className="settings-tabs" role="tablist" aria-label="설정 항목">
+          {([ ["theme", "테마"], ["categories", "카테고리"], ["other", "기타"] ] as const).map(([tab, label]) => (
+            <button key={tab} type="button" role="tab" id={"settings-tab-" + tab} aria-controls={"settings-panel-" + tab} aria-selected={activeTab === tab} className={activeTab === tab ? "is-selected" : ""} onClick={() => setActiveTab(tab)}>{label}</button>
+          ))}
+        </nav>
+        <section className="settings-dialog-body" role="tabpanel" id={panelId} aria-labelledby={tabId}>
+          {activeTab === "theme" && <section className="settings-section">
             <h3>테마 및 효과</h3>
             <section className="settings-theme-controls" aria-label="테마">
               <Button label="🌸 Laze" variant={data.prefs.theme === "laze" ? "primary" : "secondary"} onClick={() => onPrefs({ theme: "laze" })} />
@@ -501,12 +538,50 @@ function SettingsDialog({
               <Switch label="꽃잎 효과" value={data.prefs.petals !== false} onChange={(petals) => onPrefs({ petals })} isDisabled={hidePetals} size="sm" />
               <p>꽃잎 효과는 Laze에서만 사용할 수 있습니다.</p>
             </section>
-          </section>
-          <section className="settings-section" aria-label="카테고리">
-            <CategoryManager title="할일 카테고리" categories={data.todoCategories?.length ? data.todoCategories : ["공부", "부동산", "업무", "개인", "기타"]} onAdd={categoryActions.addTodoCategory} onRename={categoryActions.renameTodoCategory} onDelete={categoryActions.deleteTodoCategory} />
-            <CategoryManager title="일정 카테고리" categories={data.scheduleCategories?.length ? data.scheduleCategories : ["업무", "개인", "건강", "기타"]} onAdd={categoryActions.addScheduleCategory} onRename={categoryActions.renameScheduleCategory} onDelete={categoryActions.deleteScheduleCategory} />
-          </section>
-          <section className="settings-section">
+            {hidePetals && <section className="raze-color-settings">
+              <section className="raze-preset-group" aria-labelledby="raze-presets-heading">
+                <h3 id="raze-presets-heading">색감 프리셋</h3>
+                <ul className="raze-preset-list">
+                  {RAZE_PRESETS.map(({ id, name, palette: swatches }) => (
+                    <li key={id}>
+                      <button type="button" className="raze-preset-button" aria-pressed={presetId === id} onClick={() => onPrefs({ razePreset: id })}>
+                        <span className="raze-preset-name">{name}</span>
+                        <span className="raze-preset-swatches" aria-hidden="true">
+                          {[swatches.bg, swatches.primary, swatches.secondary, swatches.tertiary].map((color) => <i key={color} style={{ backgroundColor: color }} />)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+              <section className="raze-custom-group" aria-labelledby="raze-custom-heading">
+                <header className="raze-custom-heading">
+                  <h3 id="raze-custom-heading">색 직접 선택</h3>
+                  <Button label="기본값으로" variant="ghost" size="sm" onClick={() => onPrefs({ razeColors: {} })} />
+                </header>
+                <ul className="raze-color-list">
+                  {(Object.keys(colorLabels) as (keyof RazeColorOverrides)[]).map((key) => (
+                    <li key={key}>
+                      <label className="raze-color-picker">
+                        <span>{colorLabels[key]}</span>
+                        <input
+                          type="color"
+                          aria-label={colorLabels[key]}
+                          value={colorValues[key]}
+                          onChange={(event) => onPrefs({ razeColors: { ...data.prefs.razeColors, [key]: event.currentTarget.value.toUpperCase() } })}
+                        />
+                        <code>{colorValues[key]}</code>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            </section>}
+          </section>}
+          {activeTab === "categories" && <section className="settings-section" aria-label="카테고리">
+            <CategoryManager title="카테고리" categories={data.categories} onAdd={categoryActions.addCategory} onRename={categoryActions.renameCategory} onDelete={categoryActions.deleteCategory} />
+          </section>}
+          {activeTab === "other" && <section className="settings-section">
             <h3>앱</h3>
             <section className="settings-theme-controls">
               <Button label="컴포넌트 미리보기" variant="secondary" onClick={() => { onPrefs({ view: "components" }); onClose(); }} />
@@ -517,7 +592,7 @@ function SettingsDialog({
                 }
               }} />
             </section>
-          </section>
+          </section>}
         </section>
       </section>
     </Dialog>

@@ -23,10 +23,12 @@ STATE_PATH = DATA_DIR / "planner.json"
 DIST_DIR = ROOT_DIR / "frontend" / "dist"
 KST = ZoneInfo("Asia/Seoul")
 _lock = threading.RLock()
-DEFAULT_TODO_CATEGORIES = ["공부", "부동산", "업무", "개인", "기타"]
-DEFAULT_SCHEDULE_CATEGORIES = ["업무", "개인", "건강", "기타"]
+DEFAULT_CATEGORIES = ["공부", "부동산", "업무", "개인", "기타", "건강", "이동", "약속"]
 LEGACY_CATEGORY_ALIASES = {"할일", "생각/메모", "백로그"}
 TODO_PRIORITIES = {"높음", "중간", "낮음"}
+RAZE_PRESETS = {"neon-city", "teal-night", "amber-navy"}
+RAZE_COLOR_KEYS = {"bg", "card", "border", "primary", "secondary", "tertiary", "text"}
+RAZE_HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 def now_kst() -> str:
@@ -35,24 +37,24 @@ def now_kst() -> str:
 
 def sample_state() -> dict[str, Any]:
     todos = [
-        ["t1", "아침 약 챙겨 먹기", "2026-11-30", "개인", "완료", "중간"],
-        ["t2", "왕숙 한신더휴 센텀 청약 접수", "2026-11-30", "부동산", "진행 중", "높음"],
-        ["t3", "행복주택 LH수서1 접수 확인", "2026-11-30", "부동산", "시작 전", "높음"],
-        ["t4", "Laze/Raze 시안 리뷰", "2026-11-30", "공부", "진행 중", "높음"],
-        ["t5", "주간 리뷰 초안", "2026-11-30", "개인", "시작 전", "중간"],
-        ["t6", "장보기", "2026-11-30", "개인", "시작 전", "낮음"],
-        ["t7", "책 30분 읽기", "2026-11-30", "공부", "시작 전", "중간"],
-        ["t10", "11월 지출 메모 정리", "2026-11-29", "개인", "완료", "낮음"],
-        ["t11", "주간 식단 가볍게 계획하기", "2026-12-01", "개인", "시작 전", "중간"],
-        ["t12", "도서관 책 반납", "2026-12-02", "개인", "시작 전", "낮음"],
-        ["t13", "기획 메모 다시 읽기", "2026-12-03", "공부", "시작 전", "중간"],
-        ["t14", "친구에게 안부 연락", "2026-12-05", "개인", "시작 전", "낮음"],
-        ["t15", "겨울 옷 정리", "2026-12-06", "기타", "시작 전", "낮음"],
-        ["t16", "월간 계획 돌아보기", "2026-12-01", "개인", "시작 전", "중간"],
-        ["t17", "동네 마트 들르기", "2026-11-24", "개인", "완료", "낮음"],
-        ["t18", "산책 코스 사진 정리", "2026-11-18", "기타", "시작 전", "낮음"],
-        ["t19", "책상 위 서류 정리", "2026-11-12", "개인", "완료", "중간"],
-        ["t20", "12월 첫 주 루틴 점검", "2026-12-07", "개인", "시작 전", "중간"],
+        ["t1", "아침 약 챙겨 먹기", "2026-11-30", "개인", True, "중간"],
+        ["t2", "왕숙 한신더휴 센텀 청약 접수", "2026-11-30", "부동산", False, "높음"],
+        ["t3", "행복주택 LH수서1 접수 확인", "2026-11-30", "부동산", False, "높음"],
+        ["t4", "Laze/Raze 시안 리뷰", "2026-11-30", "공부", False, "높음"],
+        ["t5", "주간 리뷰 초안", "2026-11-30", "개인", False, "중간"],
+        ["t6", "장보기", "2026-11-30", "개인", False, "낮음"],
+        ["t7", "책 30분 읽기", "2026-11-30", "공부", False, "중간"],
+        ["t10", "11월 지출 메모 정리", "2026-11-29", "개인", True, "낮음"],
+        ["t11", "주간 식단 가볍게 계획하기", "2026-12-01", "개인", False, "중간"],
+        ["t12", "도서관 책 반납", "2026-12-02", "개인", False, "낮음"],
+        ["t13", "기획 메모 다시 읽기", "2026-12-03", "공부", False, "중간"],
+        ["t14", "친구에게 안부 연락", "2026-12-05", "개인", False, "낮음"],
+        ["t15", "겨울 옷 정리", "2026-12-06", "기타", False, "낮음"],
+        ["t16", "월간 계획 돌아보기", "2026-12-01", "개인", False, "중간"],
+        ["t17", "동네 마트 들르기", "2026-11-24", "개인", True, "낮음"],
+        ["t18", "산책 코스 사진 정리", "2026-11-18", "기타", False, "낮음"],
+        ["t19", "책상 위 서류 정리", "2026-11-12", "개인", True, "중간"],
+        ["t20", "12월 첫 주 루틴 점검", "2026-12-07", "개인", False, "중간"],
     ]
     todos = [
         {
@@ -60,13 +62,14 @@ def sample_state() -> dict[str, Any]:
             "title": title,
             "date": item_date,
             "category": category,
-            "status": status,
+            "done": done,
             "priority": priority,
-            "notes": "",
+            "memo": "",
+            **({"completedAt": "2026-11-30T08:30:00+09:00"} if done else {}),
             "createdAt": "2026-11-29T20:00:00+09:00",
             "updatedAt": "2026-11-30T08:30:00+09:00",
         }
-        for item_id, title, item_date, category, status, priority in todos
+        for item_id, title, item_date, category, done, priority in todos
     ]
 
     event_rows = [
@@ -85,10 +88,15 @@ def sample_state() -> dict[str, Any]:
         ["e13", "새 달 계획 노트", "2026-12-10", "09:00", "09:45", "개인"],
         ["e14", "따뜻한 차 마시기", "2026-11-14", "15:00", "15:30", "개인"],
     ]
-    events = [
-        {"id": item_id, "title": title, "date": item_date, "start": start, "end": end, "tag": tag, "notes": "", "done": False}
-        for item_id, title, item_date, start, end, tag in event_rows
-    ]
+    for item_id, title, item_date, start, end, tag in event_rows:
+        start_minute = int(start[:2]) * 60 + int(start[3:])
+        end_minute = int(end[:2]) * 60 + int(end[3:])
+        todos.append({
+            "id": item_id, "title": title, "date": item_date, "startTime": start,
+            "durationMin": max(1, end_minute - start_minute), "category": tag,
+            "priority": "중간", "memo": "", "done": False,
+            "createdAt": "2026-11-29T20:00:00+09:00", "updatedAt": "2026-11-30T08:30:00+09:00",
+        })
 
     routines = [
         {"id": "r1", "name": "고지혈증 약 먹기", "createdAt": "2026-11-01"},
@@ -109,9 +117,7 @@ def sample_state() -> dict[str, Any]:
 
     return {
         "todos": todos,
-        "events": events,
-        "todoCategories": DEFAULT_TODO_CATEGORIES.copy(),
-        "scheduleCategories": DEFAULT_SCHEDULE_CATEGORIES.copy(),
+        "categories": DEFAULT_CATEGORIES.copy(),
         "routines": routines,
         "routineLogs": routine_logs,
         "diaries": {
@@ -129,44 +135,28 @@ def sample_state() -> dict[str, Any]:
 def valid_state(value: Any) -> bool:
     if not isinstance(value, dict):
         return False
-    if not all(isinstance(value.get(key), list) for key in ("todos", "events", "routines")):
+    if not isinstance(value.get("todos"), list) or not isinstance(value.get("routines"), list):
+        return False
+    if "events" in value and not isinstance(value["events"], list):
         return False
     if not isinstance(value.get("prefs"), dict):
         return False
     if not all(isinstance(value.get(key), dict) for key in ("routineLogs", "diaries", "weeklyNotes")):
         return False
-    required = {
-        "todos": {"id", "title", "date", "category", "status", "priority"},
-        "events": {"id", "title", "date", "start", "end", "tag", "done"},
-        "routines": {"id", "name", "createdAt"},
-    }
-    for collection, fields in required.items():
-        if not all(isinstance(row, dict) and fields.issubset(row) for row in value[collection]):
-            return False
-    prefs = value["prefs"]
-    if not all(key in prefs for key in ("theme", "view", "todoView", "date")):
+    if not all(isinstance(row, dict) and {"id", "title"}.issubset(row) for row in value["todos"]):
         return False
-    return True
+    if not all(isinstance(row, dict) and {"id", "name", "createdAt"}.issubset(row) for row in value["routines"]):
+        return False
+    return all(key in value["prefs"] for key in ("theme", "view", "todoView", "date"))
 
 
 def category_fallback(categories: list[str]) -> str:
     return "기타" if "기타" in categories else categories[0]
 
 
-def normalize_category_list(value: Any, defaults: list[str], in_use: list[Any] | None = None) -> list[str]:
-    if isinstance(value, list):
-        categories = list(dict.fromkeys(item.strip() for item in value if isinstance(item, str) and item.strip()))
-    else:
-        categories = []
-    if not categories:
-        categories = defaults.copy()
-    for item in in_use or []:
-        if isinstance(item, str) and item.strip() and item not in LEGACY_CATEGORY_ALIASES and item not in categories:
-            categories.append(item)
-    return categories
-
-
 def normalize_todo_category(category: Any, title: str, categories: list[str]) -> str:
+    if category == "일정":
+        category = "개인"
     if category == "할일":
         category = "부동산" if any(keyword in title for keyword in ("청약", "행복주택", "부동산", "LH")) else "개인"
     elif category == "생각/메모":
@@ -174,12 +164,6 @@ def normalize_todo_category(category: Any, title: str, categories: list[str]) ->
     elif category == "백로그":
         category = "기타"
     return category if isinstance(category, str) and category in categories else category_fallback(categories)
-
-
-def normalize_schedule_tag(tag: Any, categories: list[str]) -> str:
-    if not isinstance(tag, str) or not tag.strip() or tag in LEGACY_CATEGORY_ALIASES:
-        return category_fallback(categories)
-    return tag if tag in categories else category_fallback(categories)
 
 
 def normalize_priority(priority: Any) -> str:
@@ -190,57 +174,130 @@ def normalize_priority(priority: Any) -> str:
 
 def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
     normalized = copy.deepcopy(value)
-    todo_rows = normalized["todos"]
-    event_rows = normalized["events"]
-    todo_categories_in_use = [todo.get("category") for todo in todo_rows if todo.get("category") != "일정"]
-    schedule_tags_in_use = [event.get("tag") for event in event_rows]
-    schedule_tags_in_use.extend(todo.get("tag", "개인") for todo in todo_rows if todo.get("category") == "일정")
-    normalized["todoCategories"] = normalize_category_list(normalized.get("todoCategories"), DEFAULT_TODO_CATEGORIES, todo_categories_in_use)
-    normalized["scheduleCategories"] = normalize_category_list(normalized.get("scheduleCategories"), DEFAULT_SCHEDULE_CATEGORIES, schedule_tags_in_use)
-    todo_categories = normalized["todoCategories"]
-    schedule_categories = normalized["scheduleCategories"]
-    events = normalized["events"]
-    for event in events:
-        event["tag"] = normalize_schedule_tag(event.get("tag"), schedule_categories)
-    todos = []
+    prefs = normalized.get("prefs")
+    if isinstance(prefs, dict):
+        if not isinstance(prefs.get("razePreset"), str) or prefs.get("razePreset") not in RAZE_PRESETS:
+            prefs["razePreset"] = "neon-city"
+        colors = prefs.get("razeColors", {})
+        if isinstance(colors, dict):
+            prefs["razeColors"] = {
+                key: color.upper()
+                for key, color in colors.items()
+                if key in RAZE_COLOR_KEYS and isinstance(color, str) and RAZE_HEX_RE.fullmatch(color)
+            }
+        else:
+            prefs["razeColors"] = {}
+    todos = normalized.get("todos", [])
+    events = normalized.get("events", [])
+    categories = DEFAULT_CATEGORIES.copy()
+    for source in (normalized.get("categories"), normalized.get("todoCategories"), normalized.get("scheduleCategories")):
+        if isinstance(source, list):
+            for item in source:
+                if isinstance(item, str) and item.strip() and item not in LEGACY_CATEGORY_ALIASES and item not in categories:
+                    categories.append(item)
+    for item in [*(todo.get("category") for todo in todos if isinstance(todo, dict)), *(event.get("tag") for event in events if isinstance(event, dict))]:
+        if isinstance(item, str) and item.strip() and item not in LEGACY_CATEGORY_ALIASES and item not in categories:
+            categories.append(item)
 
-    for todo in normalized["todos"]:
-        if todo.get("category") == "일정":
-            if any(event.get("title") == todo.get("title") and event.get("date") == todo.get("date") for event in events):
-                continue
-            start = todo.get("start")
-            if not isinstance(start, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start):
-                start = "09:00"
-            end = todo.get("end")
-            if not isinstance(end, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", end):
-                start_hour, start_minute = (int(part) for part in start.split(":"))
-                end_minute = start_hour * 60 + start_minute + 30
-                if end_minute >= 24 * 60:
-                    start = "23:00"
-                    end = "23:30"
-                else:
-                    end = f"{end_minute // 60:02d}:{end_minute % 60:02d}"
-            event_id = f"migrated_{todo['id']}"
-            while any(event.get("id") == event_id for event in events):
-                event_id = f"{event_id}_1"
-            events.append({
-                "id": event_id,
-                "title": todo["title"],
-                "date": todo["date"],
-                "start": start,
-                "end": end,
-                "tag": normalize_schedule_tag(todo.get("tag", "개인"), schedule_categories),
-                "notes": todo.get("notes", ""),
-                "done": todo.get("status") == "완료",
-            })
+    normalized_todos = []
+    for todo in todos:
+        if not isinstance(todo, dict):
             continue
-
-        todo["category"] = normalize_todo_category(todo.get("category"), str(todo.get("title", "")), todo_categories)
+        done = todo.get("status") == "완료" if "status" in todo else bool(todo.get("done", False))
+        todo["done"] = done
+        if done and not todo.get("completedAt"):
+            todo["completedAt"] = todo.get("updatedAt") or now_kst()
+        elif not done:
+            todo.pop("completedAt", None)
+        todo["memo"] = todo.get("memo", todo.get("notes", ""))
+        todo.pop("status", None)
+        todo.pop("notes", None)
+        todo["category"] = normalize_todo_category(todo.get("category"), str(todo.get("title", "")), categories)
         todo["priority"] = normalize_priority(todo.get("priority"))
-        todos.append(todo)
+        todo.setdefault("date", None)
+        todo.setdefault("createdAt", now_kst())
+        todo.setdefault("updatedAt", todo["createdAt"])
+        if "startTime" in todo and todo.get("startTime") in ("", None):
+            todo["startTime"] = None
+            todo["durationMin"] = None
+        elif todo.get("startTime") and not todo.get("durationMin"):
+            todo["durationMin"] = 30
+        elif not todo.get("startTime"):
+            todo.pop("durationMin", None)
+        normalized_todos.append(todo)
 
-    normalized["todos"] = todos
+    todo_ids = {todo.get("id") for todo in normalized_todos}
+    legacy_ids = {todo.get("legacyScheduleId") for todo in normalized_todos}
+    remaining_events = []
+    for event in events:
+        if not isinstance(event, dict) or not {"id", "title"}.issubset(event):
+            remaining_events.append(event)
+            continue
+        event_id = event["id"]
+        if event_id in legacy_ids:
+            continue
+        if event_id in todo_ids:
+            remaining_events.append(event)
+            continue
+        start = event.get("start")
+        end = event.get("end")
+        if not isinstance(start, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start):
+            remaining_events.append(event)
+            continue
+        start_minute = int(start[:2]) * 60 + int(start[3:])
+        if not isinstance(end, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d|24:00", end):
+            duration = 30
+        else:
+            end_minute = 24 * 60 if end == "24:00" else int(end[:2]) * 60 + int(end[3:])
+            if end_minute == start_minute:
+                duration = 30
+            else:
+                if end_minute < start_minute:
+                    end_minute += 24 * 60
+                duration = end_minute - start_minute
+                if not 1 <= duration <= 24 * 60:
+                    duration = 30
+        stamp = now_kst()
+        done = bool(event.get("done", False))
+        todo = {
+            "id": event_id,
+            "legacyScheduleId": event_id,
+            "title": str(event["title"]),
+            "category": normalize_todo_category(event.get("tag"), str(event["title"]), categories),
+            "priority": "중간",
+            "date": event.get("date"),
+            "startTime": start,
+            "durationMin": duration,
+            "memo": event.get("notes", ""),
+            "done": done,
+            "createdAt": event.get("createdAt") or stamp,
+            "updatedAt": event.get("updatedAt") or stamp,
+        }
+        if done:
+            todo["completedAt"] = event.get("updatedAt") or stamp
+        normalized_todos.append(todo)
+        todo_ids.add(event_id)
+        legacy_ids.add(event_id)
+
+    normalized["todos"] = normalized_todos
+    normalized["categories"] = categories
+    normalized["events"] = remaining_events
+    normalized.pop("todoCategories", None)
+    normalized.pop("scheduleCategories", None)
     return normalized
+
+
+def public_state(value: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "todos": copy.deepcopy(value["todos"]),
+        "categories": copy.deepcopy(value["categories"]),
+        "events": [],
+        "routines": copy.deepcopy(value["routines"]),
+        "routineLogs": copy.deepcopy(value["routineLogs"]),
+        "diaries": copy.deepcopy(value["diaries"]),
+        "weeklyNotes": copy.deepcopy(value["weeklyNotes"]),
+        "prefs": copy.deepcopy(value["prefs"]),
+    }
 
 
 def write_state(value: dict[str, Any]) -> None:
@@ -323,27 +380,53 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex}"
 
 
-def patch_item(collection: str, item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
-    allowed = {
-        "todos": {"title", "date", "category", "status", "priority", "notes"},
-        "events": {"title", "date", "start", "end", "tag", "notes", "done"},
-    }[collection]
+    allowed = {"title", "date", "category", "priority", "memo", "done", "startTime", "durationMin"}
 
-    def change(data: dict[str, Any]) -> None:
-        item = next((row for row in data[collection] if row.get("id") == item_id), None)
+    def change(data: dict[str, Any]) -> dict[str, Any]:
+        item = next((row for row in data["todos"] if row.get("id") == item_id), None)
         if item is None:
-            raise HTTPException(status_code=404, detail="항목을 찾을 수 없습니다.")
-        item.update({key: value for key, value in payload.items() if key in allowed})
-        if collection == "todos":
-            item["category"] = normalize_todo_category(item.get("category"), str(item.get("title", "")), data["todoCategories"])
-            item["updatedAt"] = now_kst()
-        else:
-            item["tag"] = normalize_schedule_tag(item.get("tag"), data["scheduleCategories"])
+            raise HTTPException(status_code=404, detail="할 일을 찾을 수 없습니다.")
+        changes = {key: value for key, value in payload.items() if key in allowed}
+        if "date" in changes:
+            changes["date"] = require_date(str(changes["date"])) if changes["date"] else None
+        if "startTime" in changes and changes["startTime"] not in (None, ""):
+            if not isinstance(changes["startTime"], str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", changes["startTime"]):
+                raise HTTPException(status_code=422, detail="시작 시간은 HH:MM 형식이어야 합니다.")
+        if "durationMin" in changes and changes["durationMin"] is not None:
+            duration = changes["durationMin"]
+            if isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 24 * 60:
+                raise HTTPException(status_code=422, detail="소요 시간은 1분 이상이어야 합니다.")
+        if "memo" in changes and not isinstance(changes["memo"], str):
+            raise HTTPException(status_code=422, detail="메모는 문자열이어야 합니다.")
+        if "done" in changes and not isinstance(changes["done"], bool):
+            raise HTTPException(status_code=422, detail="완료 여부는 true 또는 false여야 합니다.")
+        item.update(changes)
+        if item.get("date") in ("", None):
+            item["date"] = None
+        if item.get("startTime") in ("", None):
+            if "startTime" in changes or ("startTime" in item and item.get("startTime") is None):
+                item["startTime"] = None
+                item["durationMin"] = None
+            else:
+                item.pop("startTime", None)
+                item.pop("durationMin", None)
+        elif item.get("startTime") and not item.get("durationMin"):
+            item["durationMin"] = 30
+        item["category"] = normalize_todo_category(item.get("category"), str(item.get("title", "")), data["categories"])
+        item["priority"] = normalize_priority(item.get("priority"))
+        if "done" in changes:
+            if item["done"]:
+                item["completedAt"] = now_kst()
+            else:
+                item.pop("completedAt", None)
+        item["updatedAt"] = now_kst()
+        return copy.deepcopy(item)
 
-    update_state(change)
-    return {"ok": True}
+    result = update_state(change)
+    return next(item for item in result["todos"] if item.get("id") == item_id)
 
 
 @app.get("/api/health")
@@ -353,7 +436,7 @@ def health() -> dict[str, bool]:
 
 @app.get("/api/state")
 def get_state() -> dict[str, Any]:
-    return state_copy()
+    return public_state(state_copy())
 
 
 @app.put("/api/state")
@@ -362,10 +445,14 @@ def put_state(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="planner 상태의 기본 구조가 올바르지 않습니다.")
     global state
     with _lock:
-        next_state = normalize_state(payload)
+        incoming = copy.deepcopy(payload)
+        incoming_events = incoming.get("events", [])
+        existing_events = state.get("events", [])
+        incoming["events"] = incoming_events + [event for event in existing_events if event not in incoming_events]
+        next_state = normalize_state(incoming)
         write_state(next_state)
         state = next_state
-        return copy.deepcopy(state)
+        return public_state(state)
 
 
 def mutate_categories(category_key: str, collection: str, item_key: str, action: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -414,67 +501,66 @@ def mutate_categories(category_key: str, collection: str, item_key: str, action:
 
 
 @app.post("/api/todo-categories")
+@app.post("/api/categories")
+@app.post("/api/schedule-categories")
 def add_todo_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return mutate_categories("todoCategories", "todos", "category", "add", payload)
+    return public_state(mutate_categories("categories", "todos", "category", "add", payload))
 
 
 @app.patch("/api/todo-categories")
+@app.patch("/api/categories")
+@app.patch("/api/schedule-categories")
 def rename_todo_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return mutate_categories("todoCategories", "todos", "category", "rename", payload)
+    return public_state(mutate_categories("categories", "todos", "category", "rename", payload))
 
 
 @app.delete("/api/todo-categories")
-def delete_todo_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return mutate_categories("todoCategories", "todos", "category", "delete", payload)
-
-
-@app.post("/api/schedule-categories")
-def add_schedule_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return mutate_categories("scheduleCategories", "events", "tag", "add", payload)
-
-
-@app.patch("/api/schedule-categories")
-def rename_schedule_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return mutate_categories("scheduleCategories", "events", "tag", "rename", payload)
-
-
+@app.delete("/api/categories")
 @app.delete("/api/schedule-categories")
-def delete_schedule_category(payload: dict[str, Any]) -> dict[str, Any]:
-    return mutate_categories("scheduleCategories", "events", "tag", "delete", payload)
+def delete_todo_category(payload: dict[str, Any]) -> dict[str, Any]:
+    return public_state(mutate_categories("categories", "todos", "category", "delete", payload))
 
 
 @app.post("/api/todos", status_code=201)
 def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload.get("title"), str) or not payload["title"].strip():
         raise HTTPException(status_code=422, detail="할 일 제목이 필요합니다.")
-    category = payload.get("category", "개인")
-    if category == "일정":
-        raise HTTPException(status_code=422, detail="할 일 분류에 일정을 사용할 수 없습니다.")
+    item_date = payload.get("date")
+    if item_date:
+        item_date = require_date(str(item_date))
+    start_time = payload.get("startTime")
+    if start_time not in (None, "") and (not isinstance(start_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start_time)):
+        raise HTTPException(status_code=422, detail="시작 시간은 HH:MM 형식이어야 합니다.")
+    duration = payload.get("durationMin", 30 if start_time else None)
+    if start_time and (isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 24 * 60):
+        raise HTTPException(status_code=422, detail="소요 시간은 1분 이상이어야 합니다.")
+    if not start_time:
+        duration = None
+    done = payload.get("done", False)
+    if not isinstance(done, bool):
+        raise HTTPException(status_code=422, detail="완료 여부는 true 또는 false여야 합니다.")
     stamp = now_kst()
     todo = {
-        "id": new_id("todo"), "title": payload["title"].strip(), "date": require_date(str(payload.get("date", ""))),
-        "category": category, "status": payload.get("status", "시작 전"),
-        "priority": normalize_priority(payload.get("priority", "중간")), "notes": payload.get("notes", ""),
+        "id": new_id("todo"), "title": payload["title"].strip(), "date": item_date,
+        "startTime": start_time or None, "durationMin": duration,
+        "category": payload.get("category", "개인"),
+        "priority": normalize_priority(payload.get("priority", "중간")),
+        "memo": payload.get("memo", "") if isinstance(payload.get("memo", ""), str) else "",
+        "done": done,
         "createdAt": stamp, "updatedAt": stamp,
     }
+    if done:
+        todo["completedAt"] = stamp
     def change(data: dict[str, Any]) -> None:
-        todo["category"] = normalize_todo_category(category, todo["title"], data["todoCategories"])
+        todo["category"] = normalize_todo_category(todo["category"], todo["title"], data["categories"])
         data["todos"].append(todo)
     update_state(change)
     return todo
 
 
 @app.patch("/api/todos/{item_id}")
-def edit_todo(item_id: str, payload: dict[str, Any]) -> dict[str, bool]:
-    if "date" in payload:
-        require_date(str(payload["date"]))
-    changes = dict(payload)
-    if "category" in changes:
-        if changes["category"] == "일정":
-            raise HTTPException(status_code=422, detail="할 일 분류에 일정을 사용할 수 없습니다.")
-    if "priority" in changes:
-        changes["priority"] = normalize_priority(changes["priority"])
-    return patch_item("todos", item_id, changes)
+def edit_todo(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return patch_item(item_id, payload)
 
 
 @app.delete("/api/todos/{item_id}")
@@ -486,41 +572,6 @@ def delete_todo(item_id: str) -> dict[str, bool]:
             raise HTTPException(status_code=404, detail="할 일을 찾을 수 없습니다.")
     update_state(change)
     return {"ok": True}
-
-
-@app.post("/api/schedule", status_code=201)
-def create_event(payload: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(payload.get("title"), str) or not payload["title"].strip():
-        raise HTTPException(status_code=422, detail="일정 제목이 필요합니다.")
-    event = {
-        "id": new_id("event"), "title": payload["title"].strip(), "date": require_date(str(payload.get("date", ""))),
-        "start": payload.get("start", "09:00"), "end": payload.get("end", "10:00"), "tag": payload.get("tag", "개인"),
-        "notes": payload.get("notes", ""), "done": bool(payload.get("done", False)),
-    }
-    def change(data: dict[str, Any]) -> None:
-        event["tag"] = normalize_schedule_tag(event["tag"], data["scheduleCategories"])
-        data["events"].append(event)
-    update_state(change)
-    return event
-
-
-@app.patch("/api/schedule/{item_id}")
-def edit_event(item_id: str, payload: dict[str, Any]) -> dict[str, bool]:
-    if "date" in payload:
-        require_date(str(payload["date"]))
-    return patch_item("events", item_id, payload)
-
-
-@app.delete("/api/schedule/{item_id}")
-def delete_event(item_id: str) -> dict[str, bool]:
-    def change(data: dict[str, Any]) -> None:
-        before = len(data["events"])
-        data["events"] = [item for item in data["events"] if item.get("id") != item_id]
-        if len(data["events"]) == before:
-            raise HTTPException(status_code=404, detail="일정을 찾을 수 없습니다.")
-    update_state(change)
-    return {"ok": True}
-
 
 @app.post("/api/routines", status_code=201)
 def create_routine(payload: dict[str, Any]) -> dict[str, str]:
@@ -582,7 +633,7 @@ def put_weekly_note(week: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.put("/api/prefs")
 def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"theme", "view", "todoView", "date", "petals"}
+    allowed = {"theme", "view", "todoView", "date", "petals", "razePreset", "razeColors"}
     values = {key: value for key, value in payload.items() if key in allowed}
     if "theme" in values and values["theme"] not in {"laze", "raze"}:
         raise HTTPException(status_code=422, detail="theme 값은 laze 또는 raze여야 합니다.")
@@ -592,6 +643,13 @@ def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="todoView 값은 list 또는 board여야 합니다.")
     if "date" in values:
         require_date(str(values["date"]))
+    if "razePreset" in values and (not isinstance(values["razePreset"], str) or values["razePreset"] not in RAZE_PRESETS):
+        raise HTTPException(status_code=422, detail="지원하지 않는 razePreset입니다.")
+    if "razeColors" in values:
+        colors = values["razeColors"]
+        if not isinstance(colors, dict) or any(key not in RAZE_COLOR_KEYS or not isinstance(color, str) or not RAZE_HEX_RE.fullmatch(color) for key, color in colors.items()):
+            raise HTTPException(status_code=422, detail="razeColors에는 지원하는 키와 #RRGGBB 색상만 사용할 수 있습니다.")
+        values["razeColors"] = {key: color.upper() for key, color in colors.items()}
     result = update_state(lambda data: data["prefs"].update(values))
     return result["prefs"]
 
@@ -600,10 +658,10 @@ def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
 def reset_state() -> dict[str, Any]:
     global state
     with _lock:
-        next_state = sample_state()
+        next_state = normalize_state(sample_state())
         write_state(next_state)
         state = next_state
-        return copy.deepcopy(state)
+        return public_state(state)
 
 
 @app.get("/{path:path}", include_in_schema=False)

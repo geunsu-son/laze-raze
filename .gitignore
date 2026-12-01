@@ -1,7 +1,30 @@
+# Python
 .venv/
-frontend/node_modules/
-frontend/dist/
 __pycache__/
 *.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Frontend / build
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# Personal planner state
 data/planner.json
+data/*.json
 data/*.tmp
+data/backups/
+
+# Logs and local junk
+*.log
+*.log.bak
+data/*.log
+last.md
+screenshots/
+qa-screenshots/
+
+# OS
+.DS_Store
+Thumbs.db

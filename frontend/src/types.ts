@@ -1,28 +1,20 @@
-export type TodoStatus = "시작 전" | "진행 중" | "완료";
 export type Priority = "높음" | "중간" | "낮음";
 export type TodoCategory = string;
 
 export interface Todo {
   id: string;
   title: string;
-  date: string;
+  date?: string | null;
+  startTime?: string | null;
+  durationMin?: number | null;
   category: TodoCategory;
-  status: TodoStatus;
   priority: Priority;
-  notes: string;
+  memo: string;
+  done: boolean;
+  completedAt?: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface ScheduleItem {
-  id: string;
-  title: string;
-  date: string;
-  start: string;
-  end: string;
-  tag: string;
-  notes: string;
-  done: boolean;
+  legacyScheduleId?: string;
 }
 
 export interface Routine {
@@ -38,9 +30,7 @@ export interface Note {
 
 export interface PlannerState {
   todos: Todo[];
-  events: ScheduleItem[];
-  todoCategories: string[];
-  scheduleCategories: string[];
+  categories: string[];
   routines: Routine[];
   routineLogs: Record<string, Record<string, boolean>>;
   diaries: Record<string, Note>;
@@ -51,5 +41,15 @@ export interface PlannerState {
     todoView: "list" | "board";
     date: string;
     petals?: boolean;
+    razePreset?: "neon-city" | "teal-night" | "amber-navy";
+    razeColors?: {
+      bg?: string;
+      card?: string;
+      border?: string;
+      primary?: string;
+      secondary?: string;
+      tertiary?: string;
+      text?: string;
+    };
   };
 }

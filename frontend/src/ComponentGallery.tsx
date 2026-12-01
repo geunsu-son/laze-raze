@@ -45,11 +45,11 @@ import { formatDate } from "./dates";
 
 const categories = ["전체", "액션/버튼", "입력/폼", "네비게이션", "데이터/표시", "피드백/상태", "오버레이", "플래너 조합"] as const;
 type GalleryCategory = (typeof categories)[number];
-type GalleryRow = { id: string; item: string; status: string } & Record<string, unknown>;
+type GalleryRow = { id: string; item: string; done: string } & Record<string, unknown>;
 
 const galleryRows: GalleryRow[] = [
-  { id: "one", item: "주간 리뷰 초안", status: "진행 중" },
-  { id: "two", item: "점심 산책", status: "시작 전" },
+  { id: "one", item: "주간 리뷰 초안", done: "미완료" },
+  { id: "two", item: "점심 산책", done: "완료" },
 ];
 
 export function ComponentGallery() {
@@ -68,7 +68,7 @@ export function ComponentGallery() {
   const [demoDate, setDemoDate] = useState("2026-11-30");
   const [demoTime, setDemoTime] = useState("09:30");
   const [segment, setSegment] = useState("일간");
-  const [tab, setTab] = useState("일정");
+  const [tab, setTab] = useState("시간 지정");
   const [page, setPage] = useState(2);
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>("2026-11-30");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -91,33 +91,33 @@ export function ComponentGallery() {
     { name: "Switch", category: "입력/폼", description: "즉시 적용되는 켜기/끄기 설정", demo: <Switch label="알림 받기" value={switchValue} onChange={setSwitchValue} /> },
     { name: "RadioList", category: "입력/폼", description: "한 가지 옵션을 선택하는 라디오 목록", demo: <RadioList label="테마 선택" value={radioValue} onChange={setRadioValue} orientation="horizontal"><RadioListItem value="laze" label="🌸 Laze" /><RadioListItem value="raze" label="⚡ Raze" /></RadioList> },
     { name: "Slider", category: "입력/폼", description: "범위 안의 값을 조절하는 슬라이더", demo: <Slider label="하루 에너지" value={sliderValue} onChange={(value: number | [number, number]) => setSliderValue(typeof value === "number" ? value : value[0])} formatValue={(value) => `${value}%`} /> },
-    { name: "Selector", category: "입력/폼", description: "검색 가능한 선택 목록", demo: <Selector label="일정 분류" value={selectorValue} options={["개인", "업무", "건강", "약속"]} onChange={(value) => value && setSelectorValue(value)} hasSearch /> },
+    { name: "Selector", category: "입력/폼", description: "검색 가능한 선택 목록", demo: <Selector label="할일 분류" value={selectorValue} options={["개인", "업무", "건강", "약속"]} onChange={(value) => value && setSelectorValue(value)} hasSearch /> },
     { name: "DateInput", category: "입력/폼", description: "날짜를 입력하거나 달력에서 고르기", demo: <DateInput label="날짜" value={demoDate as never} onChange={(value) => value && setDemoDate(value)} weekStartsOn="mon" format="date_weekday" /> },
     { name: "TimeInput", category: "입력/폼", description: "24시간 형식의 시간 입력", demo: <TimeInput label="시작 시각" value={demoTime as never} onChange={(value) => value && setDemoTime(value)} hourFormat="24h" /> },
 
     { name: "SegmentedControl", category: "네비게이션", description: "같은 수준의 보기 중 하나를 선택", demo: <SegmentedControl label="화면 보기" value={segment} onChange={setSegment}><SegmentedControlItem value="일간" label="일간" /><SegmentedControlItem value="주간" label="주간" /><SegmentedControlItem value="월간" label="월간" /></SegmentedControl> },
     { name: "Breadcrumbs", category: "네비게이션", description: "현재 위치까지의 탐색 경로", demo: <Breadcrumbs label="페이지 경로"><BreadcrumbItem href="#">플래너</BreadcrumbItem><BreadcrumbItem href="#">주간</BreadcrumbItem><BreadcrumbItem isCurrent>리뷰</BreadcrumbItem></Breadcrumbs> },
-    { name: "TabList", category: "네비게이션", description: "관련 화면 사이를 전환하는 탭", demo: <TabList value={tab} onChange={setTab} size="sm"><Tab value="일정" label="일정" /><Tab value="할일" label="할일" /><Tab value="루틴" label="루틴" /></TabList> },
+    { name: "TabList", category: "네비게이션", description: "관련 화면 사이를 전환하는 탭", demo: <TabList value={tab} onChange={setTab} size="sm"><Tab value="시간 지정" label="시간 지정" /><Tab value="할일" label="할일" /><Tab value="루틴" label="루틴" /></TabList> },
     { name: "Pagination", category: "네비게이션", description: "페이지 단위 목록 이동", demo: <Pagination page={page} onChange={setPage} totalItems={56} pageSize={10} label="샘플 페이지 이동" size="sm" /> },
     { name: "Collapsible", category: "네비게이션", description: "필요한 내용을 펼치고 접기", demo: <Collapsible trigger={<strong>이번 주 메모 보기</strong>} defaultIsOpen={false}><Text as="p">이번 주에는 꼭 필요한 일부터 차분히 처리해요.</Text></Collapsible> },
 
-    { name: "Badge", category: "데이터/표시", description: "상태나 분류를 짧게 표시", demo: <Stack direction="horizontal" gap={2}><Badge label="진행 중" variant="info" /><Badge label="완료" variant="success" /><Badge label="높음" variant="warning" /></Stack> },
+    { name: "Badge", category: "데이터/표시", description: "완료 여부나 분류를 짧게 표시", demo: <Stack direction="horizontal" gap={2}><Badge label="미완료" variant="info" /><Badge label="완료" variant="success" /><Badge label="높음" variant="warning" /></Stack> },
     { name: "Token", category: "데이터/표시", description: "분류를 표시하고 제거할 수 있는 토큰", demo: tokenVisible ? <Token label="건강" color="green" onRemove={() => setTokenVisible(false)} /> : <Button label="토큰 다시 보기" size="sm" onClick={() => setTokenVisible(true)} /> },
     { name: "Avatar", category: "데이터/표시", description: "사람이나 팀의 프로필 표시", demo: <Avatar name="민서" size="lg" /> },
     { name: "AvatarGroup", category: "데이터/표시", description: "함께 참여하는 사람을 겹쳐 표시", demo: <AvatarGroup size="md"><Avatar name="민서" /><Avatar name="지우" /><Avatar name="서준" /></AvatarGroup> },
     { name: "AvatarGroupOverflow", category: "데이터/표시", description: "숨겨진 프로필 수 표시", demo: <AvatarGroup size="sm"><Avatar name="민서" /><Avatar name="지우" /><AvatarGroupOverflow count={4} /></AvatarGroup> },
     { name: "Card", category: "데이터/표시", description: "내용을 구분하는 표면 패널", demo: <Card><section className="sample-card"><Heading level={4}>주간 리뷰</Heading><Text as="p">차분히 정리한 이번 주 기록</Text></section></Card> },
-    { name: "List", category: "데이터/표시", description: "같은 구조의 항목 목록", demo: <List header="오늘의 일정" hasDividers><ListItem label="08:30 아침 천천히 시작하기" /><ListItem label="12:30 점심 산책" /><ListItem label="15:00 시안 리뷰" /></List> },
-    { name: "Table", category: "데이터/표시", description: "일정과 상태를 행과 열로 비교", demo: <Table<GalleryRow> data={galleryRows} columns={[{ key: "item", header: "항목" }, { key: "status", header: "상태" }]} idKey="id" density="compact" hasHover /> },
+    { name: "List", category: "데이터/표시", description: "같은 구조의 항목 목록", demo: <List header="오늘 할일" hasDividers><ListItem label="08:30 아침 천천히 시작하기" /><ListItem label="12:30 점심 산책" /><ListItem label="15:00 시안 리뷰" /></List> },
+    { name: "Table", category: "데이터/표시", description: "할일과 완료 여부를 행과 열로 비교", demo: <Table<GalleryRow> data={galleryRows} columns={[{ key: "item", header: "항목" }, { key: "done", header: "완료 여부" }]} idKey="id" density="compact" hasHover /> },
     { name: "ProgressBar", category: "데이터/표시", description: "목표에 대한 현재 진행률", demo: <ProgressBar label="오늘 완료율" value={64} hasValueLabel /> },
     { name: "Calendar", category: "데이터/표시", description: "날짜를 선택하는 달력", demo: <Calendar mode="single" value={selectedCalendarDate as never} onChange={(value) => { if (typeof value === "string") setSelectedCalendarDate(value); }} focusDate={demoDate as never} onFocusDateChange={setDemoDate} weekStartsOn="mon" /> },
-    { name: "Divider", category: "데이터/표시", description: "콘텐츠 사이를 구분하는 선", demo: <section className="divider-example"><Text as="p">일정 목록</Text><Divider label="오늘" /><Text as="p">할 일 목록</Text></section> },
+    { name: "Divider", category: "데이터/표시", description: "콘텐츠 사이를 구분하는 선", demo: <section className="divider-example"><Text as="p">시간 지정 할일</Text><Divider label="오늘" /><Text as="p">나머지 할일</Text></section> },
     { name: "Stack", category: "데이터/표시", description: "간격을 맞춰 항목을 쌓는 레이아웃", demo: <Stack direction="horizontal" gap={3}><Badge label="할일" /><Badge label="공부" /><Badge label="메모" /></Stack> },
     { name: "Heading", category: "데이터/표시", description: "위계가 있는 제목", demo: <Heading level={3}>이번 주 계획</Heading> },
     { name: "Text", category: "데이터/표시", description: "본문, 보조 문구, 코드 텍스트", demo: <Stack gap={2}><Text as="p">오늘은 천천히 시작해요.</Text><Text type="supporting">보조 설명과 메타데이터</Text></Stack> },
 
     { name: "Banner", category: "피드백/상태", description: "중요한 안내와 상태 메시지", demo: <Banner status="success" title="저장했습니다" description="변경 사항이 서버에 반영됐습니다." collapsible={false} /> },
-    { name: "EmptyState", category: "피드백/상태", description: "목록에 항목이 없을 때의 안내", demo: <EmptyState title="일정이 없습니다" description="새 일정을 추가해 보세요." actions={<Button label="일정 추가" variant="secondary" />} isCompact /> },
+    { name: "EmptyState", category: "피드백/상태", description: "목록에 항목이 없을 때의 안내", demo: <EmptyState title="할일이 없습니다" description="새 할일을 추가해 보세요." actions={<Button label="할일 추가" variant="secondary" />} isCompact /> },
     { name: "Spinner", category: "피드백/상태", description: "진행 중인 작업 표시", demo: <Spinner label="불러오는 중" size="md" /> },
     { name: "Skeleton", category: "피드백/상태", description: "콘텐츠가 나타나기 전 자리 표시", demo: <Stack gap={2}><Skeleton width="75%" height="1rem" /><Skeleton width="100%" height="1rem" /><Skeleton width="50%" height="1rem" /></Stack> },
     { name: "StatusDot", category: "피드백/상태", description: "작은 상태 표시등", demo: <Stack direction="horizontal" gap={3}><StatusDot variant="success" label="정상" tooltip="연결 정상" /><StatusDot variant="warning" label="대기" isPulsing tooltip="확인 대기" /></Stack> },
@@ -125,14 +125,14 @@ export function ComponentGallery() {
 
     { name: "Dialog", category: "오버레이", description: "현재 작업 위에 여는 대화상자", demo: <><Button label="다이얼로그 열기" onClick={() => setDialogOpen(true)} /><Dialog isOpen={dialogOpen} onOpenChange={setDialogOpen} width={420} padding={4}><section className="overlay-demo"><Heading level={3}>빠른 메모</Heading><Text as="p">대화상자 안에서 내용을 확인해요.</Text><Button label="확인" variant="primary" onClick={() => setDialogOpen(false)} /></section></Dialog></> },
     { name: "AlertDialog", category: "오버레이", description: "영향이 큰 작업을 확인하는 대화상자", demo: <><Button label="초기화 확인" variant="destructive" onClick={() => setAlertOpen(true)} /><AlertDialog isOpen={alertOpen} onOpenChange={setAlertOpen} title="초기화할까요?" description="샘플 데이터로 돌아갑니다." actionLabel="초기화" cancelLabel="취소" onAction={() => setAlertOpen(false)} /></> },
-    { name: "Drawer", category: "오버레이", description: "화면 가장자리에서 여는 상세 패널", demo: <><Button label="상세 패널 열기" onClick={() => setDrawerOpen(true)} /><Drawer isOpen={drawerOpen} onOpenChange={setDrawerOpen} label="일정 상세"><section className="overlay-demo"><Heading level={3}>일정 상세</Heading><Text as="p">시작 15:00 · 종료 16:00</Text><Button label="닫기" onClick={() => setDrawerOpen(false)} /></section></Drawer></> },
-    { name: "Popover", category: "오버레이", description: "버튼에 연결된 작은 정보 패널", demo: <Popover content={<Text as="p">선택한 날짜에 일정 3개가 있어요.</Text>} label="날짜 정보"><Button label="날짜 정보 보기" variant="secondary" /></Popover> },
+    { name: "Drawer", category: "오버레이", description: "화면 가장자리에서 여는 상세 패널", demo: <><Button label="상세 패널 열기" onClick={() => setDrawerOpen(true)} /><Drawer isOpen={drawerOpen} onOpenChange={setDrawerOpen} label="할일 상세"><section className="overlay-demo"><Heading level={3}>할일 상세</Heading><Text as="p">시작 15:00 · 소요 60분</Text><Button label="닫기" onClick={() => setDrawerOpen(false)} /></section></Drawer></> },
+    { name: "Popover", category: "오버레이", description: "버튼에 연결된 작은 정보 패널", demo: <Popover content={<Text as="p">선택한 날짜에 할일 3개가 있어요.</Text>} label="날짜 정보"><Button label="날짜 정보 보기" variant="secondary" /></Popover> },
     { name: "Tooltip", category: "오버레이", description: "컨트롤의 짧은 보조 설명", demo: <Tooltip content="변경 사항은 자동 저장됩니다."><Button label="저장 안내" variant="ghost" /></Tooltip> },
 
-    { name: "시간 블록 행", category: "플래너 조합", description: "시각, 완료 상태, 분류 배지를 결합한 일정 행", demo: <article className="planner-demo-row"><CheckboxInput label="15:00 Laze/Raze 시안 리뷰" value={routineChecked} onChange={setRoutineChecked} /><Badge label="업무" variant="cyan" /><Button label="수정" size="sm" variant="ghost" /></article> },
-    { name: "할 일 카드", category: "플래너 조합", description: "할 일 제목과 우선순위, 상태를 결합", demo: <Card><section className="planner-demo-todo"><CheckboxInput label="주간 리뷰 초안" value={routineChecked} onChange={setRoutineChecked} /><Badge label="높음" variant="warning" /><Selector label="상태" isLabelHidden value="진행 중" options={["시작 전", "진행 중", "완료"]} onChange={() => undefined} /></section></Card> },
+    { name: "시간 지정 할일 행", category: "플래너 조합", description: "시각, 완료 여부, 분류 배지를 결합한 할일 행", demo: <article className="planner-demo-row"><CheckboxInput label="15:00 Laze/Raze 시안 리뷰" value={routineChecked} onChange={setRoutineChecked} /><Badge label="업무" variant="cyan" /><Button label="수정" size="sm" variant="ghost" /></article> },
+    { name: "할 일 카드", category: "플래너 조합", description: "할 일 제목과 중요도, 완료 여부를 결합", demo: <Card><section className="planner-demo-todo"><CheckboxInput label="주간 리뷰 초안" value={routineChecked} onChange={setRoutineChecked} /><Badge label="높음" variant="warning" /><Badge label={routineChecked ? "완료" : "미완료"} variant={routineChecked ? "success" : "neutral"} /></section></Card> },
     { name: "루틴 셀", category: "플래너 조합", description: "요일별 체크 상태를 표시하는 루틴 셀", demo: <section className="routine-cell-demo"><strong>물 2L 마시기</strong><button type="button" className={`routine-grid-cell ${routineChecked ? "checked" : ""}`} aria-label="물 2L 마시기 완료" aria-pressed={routineChecked} onClick={() => setRoutineChecked(!routineChecked)}>{routineChecked ? "✓" : "·"}</button></section> },
-    { name: "통계 필", category: "플래너 조합", description: "오늘 완료율과 남은 일정을 나란히 표시", demo: <section className="header-metrics"><p className="stat-pill"><small>완료율</small><strong>64%</strong></p><p className="stat-pill"><small>남은 일정</small><strong>3건</strong></p></section> },
+    { name: "통계 필", category: "플래너 조합", description: "오늘 완료율과 남은 할일을 나란히 표시", demo: <section className="header-metrics"><p className="stat-pill"><small>완료율</small><strong>64%</strong></p><p className="stat-pill"><small>남은 할일</small><strong>3건</strong></p></section> },
   ];
 
   const filtered = demoItems.filter((item) => {
