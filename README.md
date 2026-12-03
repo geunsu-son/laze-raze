@@ -1,6 +1,6 @@
 # Laze/Raze
 
-Laze/Raze is a Korean-language planner with daily, weekly, monthly, and component-gallery views. The frontend uses React 19, Vite, TypeScript, and Astryx Core. FastAPI stores the full planner state in `data/planner.json`; the file is created from the Korean sample data on first API import.
+Laze/Raze is a Korean-language planner with daily, weekly, monthly, and component-gallery views. The frontend uses React 19, Vite, TypeScript, and Astryx Core. FastAPI stores planner records in the local `data/planner.sqlite3` database using SQLAlchemy and Alembic. `data/planner.json` is a one-time migration source and is not written by the database-backed API.
 
 ## Setup
 
@@ -21,17 +21,42 @@ npm run build
 
 Vite proxies `/api` to `http://127.0.0.1:8789`, matching the operator-managed local server. The existing vanilla listener remains untouched until the operator replaces it. To use a separate local backend during development, change the Vite proxy target to an available port and start `uvicorn backend.main:app` from the repository root on that same port.
 
+### One-time JSON migration
+
+Before the first database-backed server start, create and verify the SQLite database from the existing JSON file:
+
+```powershell
+.venv\Scripts\python.exe scripts\migrate_planner_json.py
+```
+
+To include an active-page snapshot exported from Notion before the first import, pass it explicitly:
+
+```powershell
+.venv\Scripts\python.exe scripts\migrate_planner_json.py --notion-snapshot data\notion-2026-active.json
+```
+
+The command writes timestamped backups of `planner.json`, the Notion snapshot, and media, imports into a staging database, checks row counts and SQLite integrity, then renames the verified database to `data/planner.sqlite3`. It refuses to overwrite an existing database. The snapshot must include active-page URL lists for TODO, project, health, and diary sources; pages absent from those lists are skipped, so archived and trash pages are not imported. Records are selected by their 2026 date in KST; TODO `생각/메모` pages become diary notes, and daily routine checkboxes become routine logs. Existing records with matching Notion IDs are kept so the import fills missing rows without overwriting edits made in Laze/Raze. Keep `planner.json` and its backups until the new server and UI have been reviewed. On later starts, Alembic applies pending migrations automatically. The server refuses startup when `planner.json` exists but the SQLite database has not been migrated.
+
+FastAPI exposes the generated OpenAPI reference at `/docs`, `/redoc`, and `/openapi.json`. Bot routes live under `/api/bot/v1`; they accept only scoped `X-Laze-Token` tokens and resource-level writes. Create or rotate one after migration:
+
+```powershell
+.venv\Scripts\python.exe scripts\manage_bot_tokens.py create health-coach --scope read:summary --scope read:health --scope write:meals --scope write:workouts
+.venv\Scripts\python.exe scripts\manage_bot_tokens.py revoke health-coach
+```
+
+The create command prints the secret once. Store it in the bot's secret store. To rotate, run `create` again for the same name and replace the stored value; to revoke without replacement, use `revoke`.
+
 ## Data and dates
 
 `backend/main.py` exposes the planner REST API and serves `frontend/dist` with an SPA fallback. All generated timestamps and the current-time indicator use Asia/Seoul (KST). Diary API payloads use `{ "content": "..." }` and persist as the compatible `diaries[date].text` field. Weekly notes use the same content mapping.
 
-The planner JSON is local application data and is excluded from Git. `/api/reset` restores the Korean sample centered on November 30, 2026.
+The SQLite database, migration backups, and media are local application data and are excluded from Git. `/api/reset` restores the Korean sample centered on November 30, 2026. `/api/state` remains a UI compatibility read; whole-state `PUT /api/state` is disabled.
 
 Planner state uses `schemaVersion: 3`. Todo classification uses reusable `tags` with `tagIds` and `primaryTagId`; the one-time migration converts the former categories to tags. Routines remain separate and have no tags.
 
 ## Health records API
 
-The backend migrates schema version 2 to 3 after first writing `data/backups/planner-pre-health-YYYYMMDD-HHMMSS.json`. The migration adds empty `meals`, `workouts`, and `inbody` arrays, an empty `healthWeeks` map, and `prefs.kcalBaseline` (default `2200`, allowed range `1000`–`5000`). It does not import external health data. Routines remain separate.
+The one-shot SQLite importer accepts `planner.json` with `schemaVersion: 3`; it refuses older or unknown shapes rather than guessing. Health collections, routine history, photos metadata, source IDs, and preferences are imported in one transaction. Routines remain separate from todo tags.
 
 Meals, workouts, and InBody records use separate collections and share `id`, `date` (KST `YYYY-MM-DD`), `time` (`HH:MM` or `null`), `title`, `content`, `comment`, `photos` (`{id, url, name}`), `externalId`, `source`, `createdAt`, and `updatedAt`. Meals add `mealType` (`아침`, `점심`, `저녁`, `간식`) and `kcal` (`0`–`5000` or `null`). Workouts add `status` (`예정`, `완료`, `스킵`) and `workoutKind` (`와드`, `기타`). InBody records are text-first and may include `metrics` with `weightKg`, `muscleKg`, or `fatPct`.
 
@@ -51,4 +76,4 @@ Media files are stored under `data/media/` with random names. Removing a health 
 
 ### Write-request token rule
 
-Set `LAZE_TOKEN` in the backend environment or set `apiToken` in `data/config.json` to enable write authentication. With a token configured, every `POST`, `PUT`, `PATCH`, or `DELETE` request that supplies `X-Laze-Token` must match it or receives `401`. Requests without that header are allowed from loopback and private/link-local LAN addresses so the local browser UI continues to work; other clients must send the matching token. Reads remain open. With no token configured, requests work as before.
+Set `LAZE_TOKEN` in the backend environment or set `apiToken` in `data/config.json` to enable the legacy UI write-authentication rule. The bot API uses its own required per-bot tokens and scopes regardless of this setting. UI edits to existing versioned records send `If-Match`; a stale edit returns `412` and reloads current data. Bot `PATCH` requests require the ETag returned by the API.
