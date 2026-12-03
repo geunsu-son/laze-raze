@@ -161,7 +161,9 @@ export function usePlanner() {
 
   const updatePrefs = (values: Partial<PlannerState["prefs"]>) => {
     setData((previous) => previous ? { ...previous, prefs: { ...previous.prefs, ...values } } : previous);
-    void runRequest("/api/prefs", "PUT", values);
+    void runRequest<PlannerState["prefs"]>("/api/prefs", "PUT", values, (saved) => {
+      setData((previous) => previous ? { ...previous, prefs: saved } : previous);
+    });
   };
 
   const addTag = async (fields: Pick<Tag, "name"> & Partial<Pick<Tag, "memo" | "color">>) => {
