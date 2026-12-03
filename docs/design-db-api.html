@@ -79,9 +79,9 @@
 
     <main>
       <header class="hero" id="overview">
-        <p class="eyebrow">LAZE / RAZE · DATA LAYER PROPOSAL</p>
+        <p class="eyebrow">LAZE / RAZE · DATA LAYER DESIGN</p>
         <h1>데이터베이스와 봇 쓰기 API</h1>
-        <p>현재 <code>planner.json</code> 한 파일을 관계형 DB로 옮기고, 웹 UI와 Grok Bot 에이전트가 작은 리소스 단위로 안전하게 읽고 쓰도록 하는 설계안입니다. 이 문서는 제안이며 이번 작업에서는 코드·데이터·8789 서비스를 변경하지 않습니다.</p>
+        <p><code>planner.json</code>에서 로컬 SQLite로 옮기고, 웹 UI와 Grok Bot 에이전트가 작은 리소스 단위로 읽고 쓰는 설계와 API 계약입니다. DB/API 구현과 Notion 2026 활성 자료 적재·검증은 완료했습니다. 8789 서버는 아직 재시작하지 않아 운영 프로세스 전환은 남아 있습니다.</p>
         <div class="chips"><span class="chip">SQLite 단일 파일</span><span class="chip">FastAPI + SQLAlchemy + Alembic</span><span class="chip">Bot API v1</span><span class="chip">KST 응답</span></div>
         <p class="small">범위: 단일 사용자 · Windows 홈 PC · Tailscale · React 19 / Vite / TypeScript · Notion은 읽기 전용 참고 자료</p>
       </header>
@@ -118,7 +118,7 @@
             <tr><td><code>tags</code></td><td><code>id TEXT</code>, <code>name TEXT</code>, <code>name_key TEXT</code>, <code>memo TEXT</code>, <code>color TEXT</code>, <code>archived BOOLEAN</code>, <code>order_index INTEGER</code>, <code>source TEXT</code>, <code>external_id TEXT NULL</code>, <code>source_metadata JSON</code>, 공통 타임스탬프·<code>version</code></td><td>PK <code>id</code>; 활성 이름 중복 방지용 unique <code>name_key</code> 인덱스(삭제되지 않은 행); <code>archived=true</code>가 주 보관 방식. 태그 삭제 대신 보관.</td></tr>
             <tr><td><code>todo_tags</code></td><td><code>todo_id TEXT</code>, <code>tag_id TEXT</code>, <code>position INTEGER</code></td><td>PK <code>(todo_id, tag_id)</code>; 두 FK 모두 삭제 시 cascade; unique <code>(todo_id, position)</code>; 한 할 일 최대 5개 및 대표 태그가 연결 태그 중 하나인지 앱 검증.</td></tr>
             <tr><td><code>routines</code></td><td><code>id TEXT</code>, <code>name TEXT</code>, <code>archived BOOLEAN</code>, <code>source TEXT</code>, <code>source_metadata JSON</code>, 공통 타임스탬프·<code>version</code></td><td>PK <code>id</code>; 태그와 무관한 독립 목록. 제거 대신 보관.</td></tr>
-            <tr><td><code>routine_logs</code></td><td><code>routine_id TEXT</code>, <code>date DATE</code>, <code>done BOOLEAN</code>, <code>external_id TEXT NULL</code>, <code>source TEXT</code>, 공통 타임스탬프·<code>version</code></td><td>PK <code>(routine_id, date)</code>; FK <code>routine_id → routines.id</code>; 인덱스 <code>(date)</code>; 외부 ID 사용 시 <code>(source, external_id)</code> unique.</td></tr>
+            <tr><td><code>routine_logs</code></td><td><code>routine_id TEXT</code>, <code>date DATE</code>, <code>done BOOLEAN</code>, <code>external_id TEXT NULL</code>, <code>source TEXT</code>, 공통 타임스탬프·<code>version</code></td><td>PK <code>(routine_id, date)</code>; FK <code>routine_id → routines.id</code>; 인덱스 <code>(date)</code>; 외부 ID 사용 시 <code>(routine_id, source, external_id)</code> unique.</td></tr>
             <tr><td><code>diaries</code></td><td><code>id TEXT</code>, <code>date DATE</code>, <code>text TEXT</code>, 공통 타임스탬프·<code>version</code>·<code>deleted_at</code></td><td>PK <code>id</code>; 여러 노트가 같은 날짜에 가능; <code>(date, deleted_at)</code> 인덱스.</td></tr>
             <tr><td><code>weekly_notes</code></td><td><code>iso_week TEXT</code>, <code>text TEXT</code>, 공통 타임스탬프·<code>version</code>·<code>deleted_at</code></td><td>PK <code>iso_week</code> (<code>YYYY-Www</code>); 한 주에 한 노트.</td></tr>
             <tr><td><code>meals</code></td><td><code>id TEXT</code>, <code>date DATE</code>, <code>time TIME NULL</code>, <code>meal_type TEXT</code>, <code>title TEXT</code>, <code>content TEXT</code>, <code>comment TEXT</code>, <code>kcal INTEGER NULL</code>, <code>photos JSON</code>, <code>source</code>, <code>external_id</code>, <code>source_metadata</code>, 공통 타임스탬프·<code>version</code>·<code>deleted_at</code></td><td>PK <code>id</code>; <code>(date, time, deleted_at)</code> 인덱스; kcal 0–5000; meal_type는 <code>아침/점심/저녁/간식</code>.</td></tr>
@@ -133,12 +133,13 @@
         <div class="table-wrap"><table>
           <thead><tr><th>테이블</th><th>주요 필드</th><th>제약·목적</th></tr></thead>
           <tbody>
+            <tr><td><code>app_metadata</code></td><td><code>key TEXT</code>, <code>value JSON</code>, <code>updated_at INTEGER</code></td><td>PK <code>key</code>; 검증된 <code>planner.json</code> 이관 여부와 SHA-256·행 수를 저장해 빈 DB가 기존 데이터를 가린 채 시작하지 않도록 함.</td></tr>
             <tr><td><code>bot_tokens</code></td><td><code>id</code>, <code>name</code>, <code>token_prefix</code>, <code>token_hash</code>, <code>scopes_json</code>, <code>created_at</code>, <code>expires_at</code>, <code>revoked_at</code>, <code>last_used_at</code></td><td>PK <code>id</code>; 해시 unique. 원문 토큰은 한 번만 발급·표시하고 저장하지 않음.</td></tr>
             <tr><td><code>idempotency_keys</code></td><td><code>principal_id</code>, <code>key</code>, <code>method</code>, <code>path</code>, <code>request_hash</code>, <code>response_status</code>, <code>response_json</code>, <code>created_at</code></td><td>unique <code>(principal_id, key)</code>; 같은 키+같은 요청은 저장 응답 재전달; 다른 요청 본문은 409.</td></tr>
             <tr><td><code>audit_log</code></td><td><code>id</code>, <code>actor_type</code>, <code>actor_name</code>, <code>action</code>, <code>entity_type</code>, <code>entity_id</code>, <code>version_before INTEGER NULL</code>, <code>version_after INTEGER NULL</code>, <code>changed_fields_json</code>, <code>request_id</code>, <code>occurred_at</code></td><td>append-only; <code>(entity_type, entity_id, occurred_at)</code>와 <code>(actor_name, occurred_at)</code> 인덱스. 민감 본문 원문은 저장하지 않음.</td></tr>
           </tbody>
         </table></div>
-        <p>기록 공통 열은 meals/workouts/inbody와 외부 입력을 추적합니다. <code>source</code>는 <code>ui</code>, <code>health-coach</code>, <code>notion</code> 같은 출처 이름이고 <code>external_id</code>는 해당 출처의 안정된 ID입니다. 각 리소스 테이블에 <code>(source, external_id)</code> unique 인덱스를 두되 external_id가 NULL인 행은 여러 개 허용합니다. Notion은 읽기 전용이므로 DB가 Notion으로 다시 쓰지 않습니다. <code>notionEnd</code>, <code>notionKind</code>, <code>notionStatus</code> 및 알 수 없는 가져오기 속성은 <code>source_metadata</code> JSON에 원형을 보존합니다.</p>
+        <p>기록 공통 열은 meals/workouts/inbody와 외부 입력을 추적합니다. <code>source</code>는 <code>ui</code>, <code>health-coach</code>, <code>notion</code> 같은 출처 이름이고 <code>external_id</code>는 해당 출처의 안정된 ID입니다. 일반 리소스는 <code>(source, external_id)</code>, routine log는 같은 루틴 안에서 중복을 막도록 <code>(routine_id, source, external_id)</code> unique 인덱스를 둡니다. NULL external ID는 여러 개 허용합니다. Notion은 읽기 전용이므로 DB가 Notion으로 다시 쓰지 않습니다. <code>notionEnd</code>, <code>notionKind</code>, <code>notionStatus</code> 및 알 수 없는 가져오기 속성은 <code>source_metadata</code> JSON에 원형을 보존합니다.</p>
         <p>사진 바이트는 SQLite에 넣지 않습니다. 기존 미디어 파일 경로와 <code>{id,url,name}</code> 메타데이터를 유지하고 DB 백업과 같은 시점에 사진 디렉터리도 백업합니다. 반복 조회·권한 분리가 필요해지기 전까지 사진 목록은 JSON 열로 둡니다.</p>
         <p class="small">삭제 규약: 사용자 기록은 <code>deleted_at</code>으로 소프트 삭제하고 기본 조회에서 제외합니다. 태그와 루틴은 보관 상태로 숨기되 참조·로그를 보존합니다. 영구 삭제는 확인된 관리자 보존 정책이 정해질 때까지 별도 관리 작업으로 제한합니다.</p>
       </section>
@@ -272,6 +273,7 @@
             <tr><td><code>GET/POST/PATCH</code></td><td><code>/workouts[/{id}]</code></td><td><code>read:health</code> / <code>write:workouts</code></td><td>날짜·기간별 운동 조회, 추가·부분 수정.</td></tr>
           </tbody>
         </table></div>
+        <p>FastAPI 기본 OpenAPI 설정을 사용하므로 실행 후 <code>/docs</code> (Swagger UI), <code>/redoc</code>, <code>/openapi.json</code>이 자동 생성됩니다. 라우트·요청/응답 모델·검증 규칙을 구현과 함께 확인할 수 있습니다.</p>
         <p>삭제는 초기 봇 API에서 제공하지 않습니다. 실수 수정은 <code>PATCH</code>, 취소된 운동은 <code>status: "스킵"</code>으로 표현합니다. 요약 응답은 원문 일기·메모나 건강 측정치를 기본 포함하지 않도록 최소화합니다.</p>
 
         <h3>요청 예시: 생성 후 부분 수정</h3>
@@ -463,32 +465,34 @@ Content-Type: application/json
 
       <section class="section" id="migration">
         <h2>8. <code>planner.json</code> 이관과 복귀</h2>
-        <p>이관 스크립트는 별도 명령으로 실행하며 앱 시작 시 자동 이관하지 않습니다. 원본 JSON은 읽기만 하고 새 SQLite 파일을 다른 경로에 만든 뒤 검증에 합격해야 경로를 전환합니다.</p>
-        <div class="phase"><b>1 · 기준선과 백업</b><div><code>planner.json</code> 원본을 timestamped backup으로 복사하고 SHA-256을 기록합니다. <code>data/media/</code>도 함께 보존합니다. 배열·맵별 개수, <code>todo_tags</code> edge 수, <code>routineLogs</code> 날짜별 합계를 이관 manifest에 씁니다. 쓰기 중 데이터가 달라지지 않도록 전환 시간에는 앱 쓰기를 잠시 막습니다.</div></div>
-        <div class="phase"><b>2 · 별도 DB 생성</b><div>빈 <code>planner.sqlite3.migrating</code>에 Alembic revision을 적용하고 JSON을 한 트랜잭션으로 가져옵니다. 기존 <code>id</code>, <code>createdAt</code>, <code>updatedAt</code>, <code>completedAt</code>, <code>source</code>, <code>externalId</code>를 보존합니다. KST 타임스탬프는 epoch ms로 정확히 파싱합니다. diaries/weeklyNotes 맵은 행으로 펼치고 routineLogs는 (routine,date) 행으로 만듭니다. <code>externalIdsByDate</code>는 대응하는 routine log의 외부 ID로 이동합니다.</div></div>
-        <div class="phase"><b>3 · 마이그레이션 예외 처리</b><div>Notion 필드와 알 수 없는 추가 필드는 <code>source_metadata</code>에 보존합니다. 옛 <code>events</code> 컬렉션이 비어 있으면 0건으로 기록하고, 비어 있지 않거나 알 수 없는 구조가 있으면 임의로 버리지 않고 스크립트를 실패시켜 매핑을 정한 뒤 재실행합니다. 태그 이름 충돌, 중복 ID/externalId, 깨진 참조도 건너뛰지 않고 오류 보고서로 중단합니다.</div></div>
-        <div class="phase"><b>4 · 자동 검증</b><div>컬렉션별 source/target 수, diary note 수, routine log 수, todo-tag 링크 수, prefs 한 행을 비교합니다. 모든 count 차이는 0이어야 합니다. <code>PRAGMA foreign_key_check</code> 결과 0행, <code>PRAGMA integrity_check</code> 결과 <code>ok</code>, 중복 unique 키 0건인지 확인하고 날짜별·사용자 지정 대표 레코드를 비교합니다. Notion <code>externalId</code>별 고유성도 확인합니다.</div></div>
-        <div class="phase"><b>5 · 전환</b><div>쓰기 정지 상태에서 최종 백업/검증을 한 번 더 하고 새 DB를 공식 경로로 원자적으로 전환합니다. 첫 기동 후 읽기·쓰기 smoke check와 실제 UI에서 일정 범위를 비교합니다. 성공 기준이 모두 충족될 때까지 JSON 원본과 백업을 수정하거나 지우지 않습니다.</div></div>
-        <div class="phase"><b>6 · 복귀</b><div>불일치, API 오류 또는 데이터 누락이 보이면 쓰기를 정지하고 DB 경로를 기존 JSON 읽기 버전으로 되돌립니다. 이관 후 새 DB에만 생긴 기록이 있으면 단순 JSON 백업으로 되돌리는 순간 사라질 수 있으므로, 이전/이후 기록을 확인하고 보존할 변경을 먼저 내보냅니다. 양방향 동시 쓰기나 자동 역이관은 설계하지 않습니다.</div></div>
+        <p>이관 스크립트는 별도 명령으로 실행하며 앱 시작 시 자동 이관하지 않습니다. 원본 JSON은 읽기만 하고 새 SQLite 파일을 다른 경로에 만든 뒤 검증에 합격해야 경로를 전환합니다. Notion 스냅샷은 커넥터에서 가져와 초기 DB 생성 시 한 번만 병합합니다.</p>
+        <pre><code>.venv\\Scripts\\python.exe scripts\\migrate_planner_json.py --notion-snapshot data\\notion-2026-active.json</code></pre>
+        <div class="phase"><b>1 · 기준선과 백업</b><div><code>planner.json</code>, 활성 Notion 페이지 스냅샷, <code>data/media/</code>를 timestamped backup으로 복사하고 각각 SHA-256을 기록합니다. Notion 스냅샷은 데이터베이스의 <code>active</code> 뷰에서 만든 URL 목록을 포함하며, 목록에 없는 archived/trash 페이지는 가져오지 않습니다. 원본 파일은 실행 전후 해시가 같아야 합니다.</div></div>
+        <div class="phase"><b>2 · 2026년 데이터 병합</b><div>빈 <code>planner.sqlite3.migrating</code>에 Alembic revision을 적용하고 기존 JSON을 먼저 적재한 뒤, KST 날짜가 2026년인 활성 Notion 항목을 외부 ID 기준으로 보충합니다. 같은 ID가 이미 있으면 Laze/Raze의 기존 레코드를 덮지 않습니다. 프로젝트 DB 관계는 태그로 연결하고 식단·운동·인바디·주간 건강 브리핑을 각 컬렉션으로 분리합니다.</div></div>
+        <div class="phase"><b>3 · 종류별 변환</b><div>TODO DB의 <code>생각/메모</code>와 <code>할일/메모</code> 페이지는 일반 할 일이 아니라 날짜별 다이어리 메모로 넣습니다. <code>루틴</code> 페이지의 Markdown 체크박스는 routine log로 풀고, <code>할일</code>/<code>일정</code>/<code>공부</code> 등은 todo로 유지합니다. Notion 상태·분류·종료 날짜·첨부 참조 등 알 수 없는 추가 필드는 <code>source_metadata</code>에 보존합니다.</div></div>
+        <div class="phase"><b>4 · 마이그레이션 예외 처리</b><div>옛 <code>events</code> 컬렉션이 비어 있으면 0건으로 기록하고, 비어 있지 않거나 알 수 없는 구조가 있으면 임의로 버리지 않고 스크립트를 실패시켜 매핑을 정한 뒤 재실행합니다. 태그 이름 충돌, 중복 ID/externalId, 깨진 참조도 건너뛰지 않고 오류 보고서로 중단합니다.</div></div>
+        <div class="phase"><b>5 · 자동 검증</b><div>컬렉션별 source/target 수, diary note 수, routine log 수, todo-tag 링크 수, prefs 한 행을 비교합니다. 모든 count 차이는 0이어야 합니다. <code>PRAGMA foreign_key_check</code> 결과 0행, <code>PRAGMA integrity_check</code> 결과 <code>ok</code>, 중복 unique 키 0건인지 확인하고 날짜별·사용자 지정 대표 레코드를 비교합니다. Notion <code>externalId</code>별 고유성도 확인합니다.</div></div>
+        <div class="phase"><b>6 · 전환</b><div>쓰기 정지 상태에서 최종 백업/검증을 한 번 더 하고 새 DB를 공식 경로로 원자적으로 전환합니다. 첫 기동 후 읽기·쓰기 smoke check와 실제 UI에서 일정 범위를 비교합니다. 성공 기준이 모두 충족될 때까지 JSON 원본과 백업을 수정하거나 지우지 않습니다.</div></div>
+        <div class="phase"><b>7 · 복귀</b><div>불일치, API 오류 또는 데이터 누락이 보이면 쓰기를 정지하고 DB 경로를 기존 JSON 읽기 버전으로 되돌립니다. 이관 후 새 DB에만 생긴 기록이 있으면 단순 JSON 백업으로 되돌리는 순간 사라질 수 있으므로, 이전/이후 기록을 확인하고 보존할 변경을 먼저 내보냅니다. 양방향 동시 쓰기나 자동 역이관은 설계하지 않습니다.</div></div>
         <div class="callout">현재 코드의 <code>/api/state</code> 응답에는 <code>events: []</code>가 호환 필드로 나타나며 이 로컬 JSON도 <code>events</code>가 비어 있습니다. 이관은 로컬 실파일을 다시 계산해 예외 여부를 확인하고, 발견되면 중단 후 별도 매핑 결정을 요구해야 합니다. 데이터 수는 실행 시 계산하고 문서에 고정하지 않습니다.</div>
       </section>
 
       <section class="section" id="frontend">
         <h2>9. 프론트엔드 영향과 작은 단계</h2>
-        <p>현재 <code>frontend/src/App.tsx</code>의 <code>requestJson</code>은 <code>/api/state</code> 전체 읽기와 태그·할 일·루틴·일기·주간 노트·건강 기록별 API를 함께 사용합니다. 초기 DB 전환은 UI 응답 계약을 유지해 화면 변경을 최소화하고, 이후 <code>/api/state</code>를 읽기 전용 호환 부트스트랩으로 줄입니다. 봇 API는 UI 클라이언트와 분리합니다.</p>
-        <div class="phase"><b>단계 A · 저장소 경계</b><div>기존 JSON 접근을 repository 함수로 감싸고 API 직렬화 결과를 고정합니다. 작은 단위는 기존 endpoint 계약별 검증입니다. 성공: UI의 현재 동작과 응답 필드가 동일합니다.</div></div>
-        <div class="phase"><b>단계 B · ORM·마이그레이션</b><div>SQLAlchemy 모델, Alembic 초기 revision, SQLite 연결/트랜잭션만 추가하고 JSON을 건드리지 않습니다. 성공: 빈 DB 초기화, FK·unique 제약과 migration head 확인.</div></div>
-        <div class="phase"><b>단계 C · 자료 이관</b><div>일회성 import와 manifest/검증/rollback 명령을 추가합니다. 운영 DB 전환은 별도 유지보수 단계입니다. 성공: 원본 수와 DB 수·무결성 검사 통과.</div></div>
-        <div class="phase"><b>단계 D · 기존 API를 DB로</b><div><code>GET /api/state</code>와 각 CRUD endpoint를 DB repository로 옮기되 UI JSON 모양을 유지합니다. <code>/api/state</code> PUT은 먼저 UI 코드에서 제거하고, 이후 legacy/import 전용 오프라인 도구로만 둡니다. <code>/api/reset</code>은 bot API 및 공개 경로에서 배제합니다. 성공: 화면의 생성·수정·삭제·날짜 변경 저장 확인.</div></div>
-        <div class="phase"><b>단계 E · 충돌·감사</b><div>기존 UI의 빠른 optimistic state 업데이트는 유지하되 각 수정에 version/ETag를 연결하고 412면 다시 불러와 충돌 표시를 합니다. 쓰기 트랜잭션에 audit 기록을 추가합니다. 성공: 의도적으로 낡은 버전 제출 시 둘째 변경이 덮어쓰지 않음.</div></div>
-        <div class="phase"><b>단계 F · 봇 API</b><div>scope가 적은 read-only 요약을 먼저 공개하고 health writes, 필요한 경우 todo writes 순서로 켭니다. POST idempotency와 PATCH If-Match를 함께 구현합니다. 성공: 중복 재시도에서 한 행, 잘못된 scope 거부, stale version 412.</div></div>
-        <div class="phase"><b>단계 G · 전체 상태 읽기 축소</b><div>UI 초기 부트스트랩을 집계 endpoint 또는 필요한 여러 리소스 읽기로 옮기고 <code>/api/state</code> 전체 쓰기를 제거합니다. 실제 필요성이 확인되면 뒤에서 전체 상태 호환 읽기도 폐기합니다. 사진과 주간 요약 UI 조회를 별도 점검합니다.</div></div>
-        <p class="small">각 단계는 독립적으로 배포·되돌릴 수 있어야 합니다. 데이터베이스 전환과 외부 tunnel 공개를 같은 변경에 묶지 않습니다. 실제 서비스 작업 때에는 기존 포트·프로세스 운영 절차와 충돌하지 않는 별도 일정으로 진행합니다.</p>
+        <p><code>frontend/src/App.tsx</code>는 <code>/api/state</code>를 부트스트랩 읽기로 사용하고 태그·할 일·루틴·일기·주간 노트·건강 기록은 기존 리소스 경로로 수정합니다. 이번 단계는 DB 저장소를 연결하면서 UI JSON 응답 계약을 유지하고, 봇 API는 UI 경로와 분리했습니다.</p>
+        <div class="phase"><b>완료 A · 저장소·스키마</b><div>SQLAlchemy 모델과 Alembic 초기 revision, 버전이 포함된 DB 직렬화기를 추가했습니다. 빈 임시 DB에서 FK/unique 제약과 migration head를 확인합니다.</div></div>
+        <div class="phase"><b>완료 B · JSON 및 Notion 데이터 이관</b><div>원본 JSON과 활성 Notion 스냅샷을 백업한 뒤 staging SQLite에 병합하고 검증했습니다. 날짜 속성 KST 2026년 기준 TODO 303건, 건강 292건을 처리했습니다. TODO <code>생각/메모</code>/<code>할일/메모</code>는 다이어리로 변환하고, 활성 URL 목록에 없는 archived/trash 페이지는 제외합니다.</div></div>
+        <div class="phase"><b>완료 C · API·감사</b><div>기존 UI 리소스 경로를 DB delta 저장으로 연결하고, 전체 상태 PUT을 막았습니다. Bot API는 scoped token, 필드 단위 PATCH, Idempotency-Key, source별 externalId, ETag/If-Match를 사용합니다.</div></div>
+        <div class="phase"><b>완료 D · UI 충돌 방지</b><div>버전 필드가 있는 UI 수정 요청은 If-Match를 보내고, 서버가 트랜잭션 안에서 버전을 다시 검사합니다. 오래된 갱신이면 412를 받고 최신 상태를 다시 불러옵니다.</div></div>
+        <div class="phase"><b>완료 E · 로컬 DB 적재</b><div><code>data/planner.sqlite3</code>에 JSON 기존 자료와 Notion 활성 2026 자료를 적재했습니다. 최종 행 수: todos 218, tags 31, todo_tags 89, routines 3, routine_logs 216, diaries 13, meals 228, workouts 53, inbody 2, health_weeks 9, prefs 1. Notion 신규 추가는 todo 188, routine log 126, meal 145, workout 31, InBody 2, health week 9입니다. Notion 메모 13건은 JSON의 동일 ID 다이어리에 이미 존재해 중복 없이 보존했습니다. 무결성 검사 ok, 외래 키 오류 0건이며 원본 JSON 해시가 그대로입니다.</div></div>
+        <div class="phase"><b>다음 F · 운영 서버 전환</b><div>점검 시간에 8789 서버를 DB 버전 코드로 전환한 뒤 UI·봇 smoke check를 합니다. 이번 작업에서는 8789를 재시작하지 않아 현재 프로세스는 기존 상태를 계속 제공합니다.</div></div>
+        <div class="phase"><b>다음 G · 외부 bot 연결</b><div>우선 Tailscale 내부 주소로 확인합니다. bot 실행환경이 tailnet 밖이라고 확인된 때에만 선택한 터널과 경로 allowlist를 별도 배포합니다.</div></div>
+        <p class="small">코드 검증은 임시 SQLite와 현재 JSON의 읽기 전용 복사본으로 수행합니다. 데이터베이스 전환과 외부 tunnel 공개는 같은 변경에 묶지 않습니다.</p>
       </section>
 
       <section class="section" id="questions">
         <h2>10. 사용자가 결정할 열린 질문</h2>
-        <div class="question"><strong>1. DB 선택</strong> — SQLite 파일 + SQLAlchemy 직접 사용 + Alembic을 기본안으로 확정할까요?</div>
+        <div class="question"><strong>1. 운영 전환 시점</strong> — 8789 프로세스를 DB 저장소 코드로 바꾸고 UI·bot 요청을 확인할 점검 시간은 언제가 좋을까요?</div>
         <div class="question"><strong>2. 접근 위치</strong> — Grok Bot 실행환경이 tailnet 밖에 있나요? 밖이라면 Cloudflare에 연결된 도메인과 Access 관리가 가능한가요?</div>
         <div class="question"><strong>3. 봇 권한</strong> — briefing은 읽기 전용, health coach는 meals/workouts 쓰기부터 시작하고, todo 쓰기는 명시적으로 추가하는 게 맞나요?</div>
         <div class="question"><strong>4. 중복 이벤트 정책</strong> — 같은 <code>externalId</code>를 같은 본문으로 재전송하면 기존 레코드 반환, 다른 본문이면 409 후 PATCH 요구가 괜찮나요?</div>
@@ -496,6 +500,7 @@ Content-Type: application/json
         <div class="question"><strong>6. 삭제·보관</strong> — 일기/할 일/건강 기록은 소프트 삭제, 태그/루틴은 보관으로 되돌릴 수 있게 하는 방향이 맞나요?</div>
         <div class="question"><strong>7. 이관 메타데이터</strong> — Notion의 <code>source</code>, <code>externalId</code>, 추가 속성을 보존하고 이후 Notion에 쓰지 않는 설계에 동의하나요?</div>
         <div class="question"><strong>8. 사진 입력</strong> — bot의 사진 업로드·첨부는 지금 필요한가요? 그렇지 않으면 초기 API에서는 제외합니다.</div>
+        <div class="question"><strong>9. 2026년 범위</strong> — 이번에는 Notion 날짜 속성 기준으로 가져왔습니다. 날짜와 무관하게 Notion 생성일이 2026년인 페이지도 추가해야 하나요?</div>
         <p>결정이 없을 때의 제안은 이 문서에 표시된 기본안입니다. 특히 외부 연결과 bot 권한은 구현 전에 확정해야 합니다.</p>
       </section>
 
@@ -511,7 +516,7 @@ Content-Type: application/json
           <li><a href="https://tailscale.com/docs/features/tailscale-funnel">Tailscale Funnel</a> · <a href="https://tailscale.com/docs/reference/funnel-vs-sharing">Funnel sharing scope</a></li>
           <li><a href="https://developers.cloudflare.com/tunnel/get-started/">Cloudflare Tunnel</a> · <a href="https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/">Cloudflare Access self-hosted apps</a> · <a href="https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/">Service tokens</a></li>
         </ul>
-        <p class="small">제품별 기능과 정책은 변경될 수 있습니다. tunnel을 실제 설정하는 구현 단계에서 현재 계정 요금제와 공식 설명을 다시 확인합니다. 문서는 현재 저장소 구조를 읽어 설계했으며 데이터 변환은 실행하지 않았습니다.</p>
+        <p class="small">제품별 기능과 정책은 변경될 수 있습니다. tunnel을 실제 설정하는 구현 단계에서 현재 계정 요금제와 공식 설명을 다시 확인합니다. 이 문서는 저장소 구현 및 2026 활성 Notion 자료의 로컬 DB 적재 결과를 반영하며, Notion 자체에는 쓰지 않았습니다.</p>
       </section>
       <footer class="small" style="padding:4px 8px">Laze/Raze · 설계안 · 2026-12-03</footer>
     </main>
