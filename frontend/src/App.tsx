@@ -56,6 +56,35 @@ export function usePlanner() {
     return result;
   };
 
+  const versionHeaders = (path: string): Record<string, string> => {
+    if (!data) return {};
+    if (path === "/api/prefs" && data.prefs.version) return { "If-Match": `"1-v${data.prefs.version}"` };
+    let id: string | null = null;
+    let version: number | undefined;
+    const direct = path.match(/^\/api\/(todos|tags|meals|workouts|inbody)\/([^/]+)$/);
+    if (direct) {
+      id = decodeURIComponent(direct[2]);
+      const collection = direct[1];
+      const row = collection === "todos" ? data.todos.find((item) => item.id === id)
+        : collection === "tags" ? data.tags.find((item) => item.id === id)
+          : collection === "meals" ? data.meals.find((item) => item.id === id)
+            : collection === "workouts" ? data.workouts.find((item) => item.id === id)
+              : data.inbody.find((item) => item.id === id);
+      version = row?.version;
+    } else {
+      const weeklyNote = path.match(/^\/api\/weekly-notes\/([^/]+)$/);
+      const healthWeek = path.match(/^\/api\/health-weeks\/([^/]+)$/);
+      if (weeklyNote) {
+        id = decodeURIComponent(weeklyNote[1]);
+        version = data.weeklyNotes[id]?.version;
+      } else if (healthWeek) {
+        id = decodeURIComponent(healthWeek[1]);
+        version = data.healthWeeks[id]?.version;
+      }
+    }
+    return id && version ? { "If-Match": `"${id}-v${version}"` } : {};
+  };
+
   const reload = async () => {
     try {
       const next = await requestJson<PlannerState>("/api/state");
@@ -113,7 +142,7 @@ export function usePlanner() {
   const runRequest = async <T,>(path: string, method: string, body: unknown, onSuccess?: (result: T) => void) => {
     setSaveStatus("저장 중");
     try {
-      const result = await queuedRequest<T>(path, { method, body: JSON.stringify(body) });
+      const result = await queuedRequest<T>(path, { method, body: JSON.stringify(body), headers: versionHeaders(path) });
       onSuccess?.(result);
       setError("");
       setSaveStatus("저장됨");
@@ -250,11 +279,11 @@ export function usePlanner() {
     const previousTimer = noteTimers.current.get(timerKey);
     if (previousTimer) window.clearTimeout(previousTimer);
     noteTimers.current.set(timerKey, window.setTimeout(() => {
-      void runRequest(`/api/weekly-notes/${key}`, "PUT", { content: text }, (result: { updatedAt: string }) => {
+      void runRequest(`/api/weekly-notes/${key}`, "PUT", { content: text }, (result: { updatedAt: string; version: number }) => {
         setData((previous) => {
           if (!previous) return previous;
           if (previous.weeklyNotes[key]?.text !== text) return previous;
-          return { ...previous, weeklyNotes: { ...previous.weeklyNotes, [key]: { text, updatedAt: result.updatedAt } } };
+          return { ...previous, weeklyNotes: { ...previous.weeklyNotes, [key]: { text, updatedAt: result.updatedAt, version: result.version } } };
         });
       });
       noteTimers.current.delete(timerKey);
@@ -281,7 +310,8 @@ export function usePlanner() {
 
   const saveHealthWeek = async (week: string, fields: Pick<HealthWeek, "summary" | "comment">) => {
     try {
-      const record = await queuedRequest<HealthWeek>(`/api/health-weeks/${week}`, { method: "PUT", body: JSON.stringify(fields) });
+      const path = `/api/health-weeks/${week}`;
+      const record = await queuedRequest<HealthWeek>(path, { method: "PUT", body: JSON.stringify(fields), headers: versionHeaders(path) });
       setData((previous) => previous ? { ...previous, healthWeeks: { ...previous.healthWeeks, [week]: record } } : previous);
       setError("");
       setSaveStatus("저장됨");
@@ -289,6 +319,7 @@ export function usePlanner() {
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "주간 건강 요약을 저장하지 못했습니다.");
       setSaveStatus("저장 실패");
+      void reload();
       return null;
     }
   };
@@ -296,7 +327,7 @@ export function usePlanner() {
   const saveHealthRecord = async <T extends HealthRecord>(collection: "meals" | "workouts" | "inbody", id: string | null, method: "POST" | "PATCH", fields: Partial<T>) => {
     try {
       const path = id ? `/api/${collection}/${encodeURIComponent(id)}` : `/api/${collection}`;
-      const record = await queuedRequest<T>(path, { method, body: JSON.stringify(fields) });
+      const record = await queuedRequest<T>(path, { method, body: JSON.stringify(fields), headers: versionHeaders(path) });
       setData((previous) => {
         if (!previous) return previous;
         const records = previous[collection] as unknown as T[];
@@ -700,6 +731,13 @@ function SettingsDialog({
           </section>}
           {activeTab === "other" && <section className="settings-section">
             <h3>앱</h3>
+            <Selector
+              label="월간 캘린더 시작 요일"
+              options={[{ value: "sunday", label: "일요일" }, { value: "monday", label: "월요일" }]}
+              value={data.prefs.monthWeekStartsOn ?? "sunday"}
+              onChange={(value) => { if (value === "sunday" || value === "monday") onPrefs({ monthWeekStartsOn: value }); }}
+              description="월간 캘린더의 첫 번째 요일을 선택합니다."
+            />
             <section className="settings-theme-controls">
               <Button label="컴포넌트 미리보기" variant="secondary" onClick={() => { onPrefs({ view: "components" }); onClose(); }} />
               <Button label="샘플 초기화" variant="ghost" onClick={() => {

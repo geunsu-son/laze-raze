@@ -10,6 +10,7 @@ export interface Tag {
   order: number;
   createdAt: string;
   updatedAt: string;
+  version?: number;
 }
 
 export interface Todo {
@@ -26,6 +27,7 @@ export interface Todo {
   completedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  version?: number;
   legacyScheduleId?: string;
 }
 
@@ -33,16 +35,19 @@ export interface Routine {
   id: string;
   name: string;
   createdAt: string;
+  version?: number;
 }
 
 export interface Note {
   text: string;
   updatedAt: string;
+  version?: number;
 }
 
 export interface DiaryEntry extends Note {
   id: string;
   createdAt: string;
+  version?: number;
 }
 
 export interface HealthPhoto {
@@ -63,6 +68,7 @@ export interface HealthRecord {
   source: string;
   createdAt: string;
   updatedAt: string;
+  version?: number;
 }
 
 export interface Meal extends HealthRecord {
@@ -85,6 +91,7 @@ export interface HealthWeek {
   comment: string;
   createdAt: string | null;
   updatedAt: string | null;
+  version?: number;
 }
 
 export interface HealthOverview {
@@ -117,6 +124,7 @@ export interface PlannerState {
     date: string;
     kcalBaseline: number;
     petals?: boolean;
+    monthWeekStartsOn?: "monday" | "sunday";
     razePreset?: "neon-city" | "teal-night" | "amber-navy";
     razeColors?: {
       bg?: string;
@@ -127,5 +135,6 @@ export interface PlannerState {
       tertiary?: string;
       text?: string;
     };
+    version?: number;
   };
 }

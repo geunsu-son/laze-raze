@@ -71,10 +71,10 @@ export function isoWeekKey(value: string) {
   return `${day.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
-export function monthDates(value: string) {
+export function monthDates(value: string, weekStartsOn: "monday" | "sunday" = "sunday") {
   const [year, month] = value.split("-").map(Number);
   const first = new Date(Date.UTC(year, month - 1, 1));
-  const leadingDays = (first.getUTCDay() + 6) % 7;
+  const leadingDays = weekStartsOn === "sunday" ? first.getUTCDay() : (first.getUTCDay() + 6) % 7;
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const count = Math.ceil((leadingDays + daysInMonth) / 7) * 7;
   const firstCell = new Date(Date.UTC(year, month - 1, 1 - leadingDays));

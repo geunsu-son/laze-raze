@@ -108,8 +108,10 @@ export function TimedTodoRow({
 
   return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-describedby={memoTooltipId} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd} onMouseEnter={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined} onFocusCapture={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined}>
     <section className="timed-todo-main">
-      {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
-      <strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>
+      <section className="timed-todo-copy">
+        {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
+        <strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>
+      </section>
       {primaryTag && <TagChip tag={primaryTag} className="timed-todo-tag" />}
       {showDate && todo.date && <time className="timed-todo-date" dateTime={todo.date}>{todo.date}</time>}
     </section>

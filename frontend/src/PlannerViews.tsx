@@ -631,12 +631,14 @@ function HealthSection({ data, actions, date }: { data: PlannerState; actions: A
   const inbody = data.inbody.filter((record) => record.date === date);
   const totalKcal = meals.reduce((sum, meal) => sum + (meal.kcal ?? 0), 0);
   const baseline = data.prefs.kcalBaseline ?? 2200;
-  const progress = Math.min(100, (totalKcal / baseline) * 100);
+  const scaleMax = Math.max(totalKcal, baseline * 1.25);
+  const intakePosition = Math.min(100, (totalKcal / scaleMax) * 100);
+  const targetPosition = Math.min(100, (baseline / scaleMax) * 100);
 
   return <>
     <Panel title="오늘 건강" className="health-panel" id="daily-health" addLabel="+ 기록" onAdd={() => setEditor({ kind: "meal" })}>
       <section className="health-kcal-summary"><strong>{totalKcal.toLocaleString("ko-KR")}</strong><small>/ {baseline.toLocaleString("ko-KR")} kcal</small><small className={totalKcal > baseline ? "health-kcal-over" : "health-kcal-remaining"}>{totalKcal > baseline ? `+${(totalKcal - baseline).toLocaleString("ko-KR")} 초과` : `남은 ${(baseline - totalKcal).toLocaleString("ko-KR")}`}</small></section>
-      <section className={`health-progress${totalKcal > baseline ? " is-over" : ""}`} role="progressbar" aria-label="오늘 kcal 진행률" aria-valuemin={0} aria-valuemax={baseline} aria-valuenow={Math.min(totalKcal, baseline)} aria-valuetext={`${totalKcal} / ${baseline} kcal`}><section className="health-progress-fill" style={{ width: `${progress}%` }} /></section>
+      <section className={`health-progress${totalKcal > baseline ? " is-over" : ""}`} role="meter" aria-label="오늘 섭취 kcal" aria-valuemin={0} aria-valuemax={scaleMax} aria-valuenow={totalKcal} aria-valuetext={`${totalKcal} kcal, 목표 ${baseline} kcal`}><section className="health-progress-fill" style={{ width: `${intakePosition}%` }} /><span className="health-kcal-target" style={{ left: `${targetPosition}%` }} aria-hidden="true">🔥</span></section>
       <ul className="health-meal-grid">{mealTypes.map((mealType) => {
         const entries = meals.filter((meal) => meal.mealType === mealType).sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
         const subtotal = entries.reduce((sum, meal) => sum + (meal.kcal ?? 0), 0);
@@ -737,7 +739,7 @@ function DiaryNotes({ entries, date, actions }: { entries: DiaryEntry[]; date: s
         <TextArea label="메모 수정" value={editingText} onChange={setEditingText} rows={3} />
         <section className="diary-note-actions"><Button label="취소" type="button" variant="ghost" onClick={() => setEditingId(null)} /><Button label="저장" type="submit" variant="primary" isDisabled={!editingText.trim()} /></section>
       </form> : <>
-        <p>{entry.text}</p>
+        <MarkdownPreview value={entry.text} />
         <section className="diary-note-actions"><Button label="수정" size="sm" variant="ghost" onClick={() => { setEditingId(entry.id); setEditingText(entry.text); }} /><Button label="삭제" size="sm" variant="ghost" onClick={() => saveEntries(entries.filter((item) => item.id !== entry.id))} /></section>
       </>}
     </li>)}</ul> : <p className="empty-copy">아직 메모가 없습니다.</p>}
@@ -867,14 +869,16 @@ function MonthDayDialog({ data, actions, date, onClose }: { data: PlannerState; 
 }
 
 export function MonthlyView({ data, actions }: { data: PlannerState; actions: Actions }) {
-  const dates = useMemo(() => monthDates(data.prefs.date), [data.prefs.date]);
+  const weekStartsOn = data.prefs.monthWeekStartsOn ?? "sunday";
+  const dates = useMemo(() => monthDates(data.prefs.date, weekStartsOn), [data.prefs.date, weekStartsOn]);
   const currentMonth = data.prefs.date.slice(0, 7);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const routineDates = dates.filter((date) => date.slice(0, 7) === currentMonth);
+  const monthWeekdays = weekStartsOn === "sunday" ? [weekdays[6], ...weekdays.slice(0, 6)] : weekdays;
   return <section className="view-page monthly-view">
     <h1 className="visually-hidden">{monthLabel(data.prefs.date)} 월간 달력</h1>
     <Card><section className="month-calendar">
-      <nav className="weekday-heading" aria-label="요일">{weekdays.map((day) => <strong key={day}>{day}</strong>)}</nav>
+      <nav className="weekday-heading" aria-label="요일">{monthWeekdays.map((day) => <strong key={day}>{day}</strong>)}</nav>
       <section className="month-grid">{dates.map((date) => {
         const inside = date.slice(0, 7) === currentMonth;
         const todos = dayTodos(data, date);
