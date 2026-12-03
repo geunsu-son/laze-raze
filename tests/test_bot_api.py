@@ -42,7 +42,10 @@ class BotApiTests(unittest.TestCase):
             "todos": [{"id": "todo_seed", "title": "기존 할 일", "date": "2026-12-03", "startTime": "09:00", "durationMin": 30, "done": False, "important": False, "memo": "초기 메모", "tagIds": ["tag_seed"], "primaryTagId": "tag_seed", "createdAt": "2026-12-02T09:00:00+09:00", "updatedAt": "2026-12-02T09:00:00+09:00"}],
             "tags": [{"id": "tag_seed", "name": "프로젝트", "memo": "", "color": "rose", "archived": False, "order": 0, "createdAt": "2026-12-02T09:00:00+09:00", "updatedAt": "2026-12-02T09:00:00+09:00"}],
             "routines": [{"id": "routine_seed", "name": "약 챙기기", "createdAt": "2026-12-02", "externalIdsByDate": {"2026-12-03": "notion-routine-log"}}],
-            "routineLogs": {"2026-12-03": {"routine_seed": True}}, "diaries": {}, "weeklyNotes": {}, "meals": [], "workouts": [], "inbody": [], "healthWeeks": {},
+            "routineLogs": {"2026-12-03": {"routine_seed": True}},
+            "diaries": {"2026-12-03": [{"id": "diary_seed", "text": "기존 일기", "createdAt": "2026-12-02T09:00:00+09:00", "updatedAt": "2026-12-02T09:00:00+09:00"}]},
+            "weeklyNotes": {"2026-W49": {"text": "기존 주간 메모", "updatedAt": "2026-12-02T09:00:00+09:00"}},
+            "meals": [], "workouts": [], "inbody": [], "healthWeeks": {},
             "prefs": {"theme": "laze", "fontFamily": "noto-sans-kr", "view": "daily", "todoView": "list", "date": "2026-12-03", "kcalBaseline": 2200, "petals": True},
         }
         cls.principal = bot_api.BotPrincipal("bot_test", "health-coach", frozenset({"read:summary", "read:todos", "read:health", "write:todos", "write:meals", "write:workouts"}))
@@ -195,6 +198,8 @@ class BotApiTests(unittest.TestCase):
         with db.SessionLocal() as session:
             initial_tag_version = session.get(db.Tag, "tag_seed").version
             initial_routine_version = session.get(db.Routine, "routine_seed").version
+            initial_diary_version = session.get(db.Diary, "diary_seed").version
+            initial_weekly_note_version = session.get(db.WeeklyNote, "2026-W49").version
         actor = set_request_actor("ui", "web", "ui-test-request")
         try:
             result = update_state(lambda state: state["todos"][0].update({"memo": "UI에서 수정"}))
@@ -205,6 +210,10 @@ class BotApiTests(unittest.TestCase):
             audits = list(session.scalars(select(db.AuditLog).where(db.AuditLog.entity_id == "todo_seed").order_by(db.AuditLog.occurred_at)))
             self.assertEqual(session.get(db.Tag, "tag_seed").version, initial_tag_version)
             self.assertEqual(session.get(db.Routine, "routine_seed").version, initial_routine_version)
+            diary = session.get(db.Diary, "diary_seed")
+            weekly_note = session.get(db.WeeklyNote, "2026-W49")
+            self.assertEqual((diary.text, diary.version), ("기존 일기", initial_diary_version))
+            self.assertEqual((weekly_note.text, weekly_note.version), ("기존 주간 메모", initial_weekly_note_version))
         self.assertEqual(audits[-1].actor_type, "ui")
         self.assertEqual(audits[-1].changed_fields, ["memo"])
 

@@ -659,7 +659,8 @@ def _save_rows(
         old = before_by_id.get(entity_id, serializer(existing))
         changed_fields = _changed_fields(old, row)
         database_changed = any(getattr(existing, key) != value for key, value in values.items() if key not in {"id", "created_at", "source_metadata"})
-        database_changed = database_changed or existing.source_metadata != values.get("source_metadata", existing.source_metadata)
+        if hasattr(existing, "source_metadata"):
+            database_changed = database_changed or existing.source_metadata != values.get("source_metadata", existing.source_metadata)
         if model is db.Todo:
             database_changed = database_changed or [link.tag_id for link in existing.tag_links] != list(dict.fromkeys(row.get("tagIds", [])))
         if not database_changed:
