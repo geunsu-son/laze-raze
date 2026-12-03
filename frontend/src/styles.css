@@ -1294,3 +1294,97 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
   html[data-planner-theme="raze"] .mobile-daily-toggle { border-color: var(--color-border); background: var(--color-background-popover); }
   html[data-planner-theme="raze"] .mobile-daily-toggle button.is-selected { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); }
 }
+
+
+/* ===== v14 layout QA fixes ===== */
+.tag-chip { max-width: 100%; }
+.tag-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-memo-tooltip { top: var(--todo-memo-top, 50vh); left: var(--todo-memo-left, 50vw); width: var(--todo-memo-width, max-content); box-sizing: border-box; transform: translateY(var(--todo-memo-shift, 0)); }
+.routine-row > :first-child { min-width: 0; flex: 1 1 auto; }
+.routine-row > button { flex: 0 0 auto; }
+
+/* header: one tidy row on small desktops, tabs on their own centered row below the narrowest desktop width */
+@media (min-width: 801px) and (max-width: 1340px) {
+  .petal-toggle-slot,
+  .header-reset-button { display: none !important; }
+  .topbar-inner { gap: 0.5rem; }
+}
+@media (min-width: 1200px) and (max-width: 1340px) {
+  .topbar-inner { flex-wrap: nowrap; }
+  .date-label,
+  .date-label-picker { min-width: 8.6rem; }
+  .header-metrics { gap: 0.3rem; }
+  .stat-pill { gap: 4px; padding: 0.25rem 0.5rem; }
+}
+@media (min-width: 801px) and (max-width: 1199px) {
+  .topbar-inner { row-gap: 0.15rem; }
+  .topbar-primary { display: flex; flex: 0 0 auto; align-items: center; gap: 0.75rem; order: 1; }
+  .header-metrics { order: 2; margin-left: auto; }
+  .theme-toggle { order: 3; }
+  .header-settings-button { order: 4; }
+  .desktop-view-tabs { display: flex; order: 5; flex: 1 1 100%; justify-content: center; }
+}
+
+/* monthly routine matrix: fit on tablets, scroll with a sticky name column on phones */
+@media (min-width: 801px) {
+  .monthly-view .routine-grid { table-layout: fixed; border-spacing: 0.15rem; }
+  .monthly-view .routine-grid th { min-width: 0; padding: 0; }
+  .monthly-view .routine-grid th:first-child { width: 9rem; min-width: 0; }
+  .monthly-view .routine-grid-cell { width: 100%; max-width: 1.6rem; height: 1.5rem; }
+}
+@media (max-width: 800px) {
+  .monthly-view .routine-grid-scroll { overflow-x: auto; }
+  .monthly-view .routine-grid { width: max-content; min-width: 100%; max-width: none; table-layout: auto; border-spacing: 0.2rem; }
+  .monthly-view .routine-grid th { width: 2.25rem; min-width: 2.25rem; padding: 0.15rem 0; }
+  .monthly-view .routine-grid th:first-child,
+  .monthly-view .routine-grid th[scope="row"] { position: sticky; left: 0; z-index: 1; width: 6.5rem; min-width: 6.5rem; max-width: 6.5rem; padding-right: 0.35rem; background: var(--color-background-card); text-align: left; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+  .monthly-view .routine-grid-cell { width: 2.25rem; min-width: 2.25rem; height: 2.25rem; }
+  .weekly-routine-cell .routine-grid-cell { width: 2rem; height: 2rem; }
+  .weekly-routine-cell .routine-grid thead th:first-child,
+  .weekly-routine-cell .routine-grid th[scope="row"] { width: 5.5rem; max-width: 5.5rem; }
+
+  /* touch targets >= 36px (32px inside timeline blocks) */
+  .timed-todo-row,
+  .timed-todo-row.is-weekly,
+  .daily-todos .timed-todo-row.is-comfortable { --timed-todo-action-size: 2.25rem; }
+  .timed-todo-row.is-timeline { --timed-todo-action-size: 2rem; }
+  .timed-todo-actions { gap: 0.2rem; }
+  .timed-todo-actions button svg,
+  .daily-todos .timed-todo-actions button svg { width: 16px; height: 16px; }
+  .date-navigation button,
+  .panel-heading > button,
+  .quick-add button,
+  .diary-note-actions button,
+  .routine-row > button,
+  .health-empty-slot { min-height: 2.25rem; }
+  .date-navigation button[aria-label] { min-width: 2.25rem; }
+  .week-day-header { min-height: 2.25rem; }
+  .routine-row { min-height: 2.5rem; }
+  .health-icon-button { width: 2.25rem; height: 2.25rem; padding: 0.55rem; }
+  .health-status-control button { min-height: 2rem; padding: 0.2rem 0.6rem; font-size: 0.7rem; }
+  .health-entry-copy strong,
+  .health-workout-copy strong { font-size: 0.82rem; }
+  .health-entry-copy small,
+  .health-entry-kcal,
+  .health-workout-copy small { font-size: 0.7rem; }
+}
+@media (max-width: 560px) {
+  .health-meal-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* form dialogs: keep the action buttons reachable while the fields scroll */
+.editor-form > .dialog-actions { position: sticky; bottom: 0; z-index: 2; margin-top: 0.25rem; padding-bottom: 0.15rem; border-top: 1px solid var(--color-border); background: var(--color-background-popover); }
+
+/* v14: narrow overlap lanes keep the title readable; on mobile a block tap opens the editor (which has delete) */
+@container (max-width: 11rem) {
+  .timed-todo-row.is-timeline .timed-todo-actions button:not([aria-label="수정"]):not([aria-label="삭제"]) { display: none; }
+}
+@container (max-width: 8rem) {
+  .daily-mobile-timeline .timed-todo-row.is-timeline .timed-todo-actions { display: none; }
+  .timed-todo-row.is-timeline .timed-todo-actions button:not([aria-label="수정"]) { display: none; }
+}
+.dialog-actions .dialog-delete-action { margin-right: auto; color: var(--color-danger, #b3261e); }
+.timed-todo-row.is-timeline .timed-todo-controls { position: relative; z-index: 4; }
+@container (max-width: 8rem) {
+  .daily-mobile-timeline .timed-todo-row.is-timeline { --timed-todo-action-size: 1.7rem; }
+}

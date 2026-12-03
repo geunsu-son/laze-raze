@@ -42,10 +42,17 @@ function minutesToTime(total: number) {
 
 function positionMemoTooltip(row: HTMLElement) {
   const rect = row.getBoundingClientRect();
-  const tooltipWidth = Math.min(352, Math.max(0, window.innerWidth - 16));
-  const left = Math.max(8, Math.min(rect.right + 8, window.innerWidth - tooltipWidth - 8));
+  const margin = 8;
+  const bound = row.closest(".planner-panel, .week-day-cell, .calendar-cell, dialog")?.getBoundingClientRect();
+  const maxRight = Math.min(window.innerWidth - margin, bound ? bound.right : window.innerWidth - margin);
+  const left = Math.max(margin, Math.min(rect.left, maxRight - 176));
+  const width = Math.max(176, Math.min(352, maxRight - left));
+  const below = window.innerHeight - rect.bottom;
+  const flip = below < 140 && rect.top > below;
   row.style.setProperty("--todo-memo-left", left + "px");
-  row.style.setProperty("--todo-memo-top", rect.top + rect.height / 2 + "px");
+  row.style.setProperty("--todo-memo-width", width + "px");
+  row.style.setProperty("--todo-memo-top", (flip ? rect.top - 6 : rect.bottom + 6) + "px");
+  row.style.setProperty("--todo-memo-shift", flip ? "-100%" : "0");
 }
 
 export function timeRange(todo: Todo) {
