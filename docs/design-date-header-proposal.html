@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Laze/Raze · 날짜 헤더 제안</title>
+  <style>
+    :root { color-scheme: light; --bg: #f8f4ef; --surface: #fffdfa; --ink: #302a29; --muted: #887f7a; --line: #e8e1dc; --pink: #d45f88; --pink-soft: #f7e8ee; --green: #719580; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 "Segoe UI", "Malgun Gothic", sans-serif; }
+    .topbar { position: sticky; z-index: 2; top: 0; border-bottom: 1px solid var(--line); background: rgb(255 253 250 / 94%); backdrop-filter: blur(12px); }
+    .topbar-inner { display: flex; width: min(100% - 2rem, 1560px); min-height: 68px; margin: auto; align-items: center; justify-content: space-between; gap: 1rem; }
+    .brand { flex: 0 0 auto; color: var(--pink); font-size: 1.2rem; font-weight: 750; letter-spacing: -.04em; }
+    .date-navigation, .view-tabs, .header-actions, .metrics { display: flex; align-items: center; gap: .4rem; }
+    button { min-height: 2.15rem; padding: .35rem .65rem; border: 1px solid transparent; border-radius: .65rem; background: transparent; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+    button:hover { background: var(--pink-soft); }
+    .arrow { width: 2rem; padding: .25rem; font-size: 1.1rem; }
+    .period-picker { position: relative; display: inline-flex; min-width: 15rem; min-height: 2.3rem; align-items: center; justify-content: center; border-radius: .5rem; font-weight: 650; text-align: center; }
+    .period-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    .period-picker:focus-within { outline: 2px solid var(--pink); outline-offset: 2px; }
+    .jump { border-color: var(--line); background: #fff; }
+    .view-tabs { padding: .2rem; border: 1px solid var(--line); border-radius: .8rem; background: #fff; }
+    .view-tabs button { min-height: 1.9rem; padding-inline: .8rem; color: var(--muted); }
+    .view-tabs button[aria-selected="true"] { background: var(--pink-soft); color: #a83d65; font-weight: 700; }
+    .metrics { color: var(--muted); font-size: .76rem; white-space: nowrap; }
+    .pill { padding: .35rem .65rem; border: 1px solid var(--line); border-radius: 999px; background: white; }
+    .header-actions { flex: 0 0 auto; }
+    .theme { background: var(--pink); color: white; font-weight: 650; }
+    .settings { border-color: var(--line); background: white; }
+    main { width: min(100% - 2.5rem, 1560px); margin: 1.5rem auto 4rem; }
+    .content-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 1rem; }
+    .panel { min-width: 0; padding: 1.15rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); box-shadow: 0 8px 24px rgb(48 42 41 / 3%); }
+    .panel h2 { margin: 0 0 .75rem; font-size: 1rem; }
+    .panel p { margin: .25rem 0; color: var(--muted); font-size: .85rem; }
+    .task { margin-top: .5rem; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: .7rem; background: white; font-size: .86rem; }
+    .task time { display: block; margin-bottom: .12rem; color: var(--green); font-size: .72rem; }
+    .week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .55rem; }
+    .week-day { min-height: 9rem; padding: .7rem; border: 1px solid var(--line); border-radius: .8rem; background: var(--surface); }
+    .week-day strong { font-size: .85rem; }
+    .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .4rem; }
+    .month-day { min-height: 5.4rem; padding: .55rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); color: var(--muted); font-size: .82rem; }
+    .month-day.has-task { color: var(--ink); }
+    .month-day.selected { border: 2px solid var(--pink); }
+    .month-day small { display: block; margin-top: .35rem; color: var(--green); font-size: .7rem; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+    @media (max-width: 1050px) {
+      .topbar-inner { flex-wrap: wrap; justify-content: flex-start; padding-block: .6rem; }
+      .metrics { margin-left: auto; }
+      .content-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 700px) {
+      .topbar-inner { gap: .45rem; }
+      .brand { font-size: 1.05rem; }
+      .date-navigation { flex: 1 1 auto; justify-content: flex-end; gap: .15rem; }
+      .period-picker { min-width: 0; flex: 1 1 auto; font-size: .78rem; }
+      .view-tabs { order: 3; width: 100%; justify-content: space-between; }
+      .view-tabs button { flex: 1 1 0; padding-inline: .3rem; font-size: .8rem; }
+      .metrics { order: 4; width: 100%; justify-content: center; }
+      .header-actions { display: none; }
+      main { width: min(100% - 1.25rem, 680px); margin-top: 1rem; }
+      .content-grid { grid-template-columns: minmax(0, 1fr); }
+      .week-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .month-day { min-height: 3.5rem; padding: .35rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <nav class="topbar-inner" aria-label="주 화면 탐색">
+      <span class="brand">Laze/Raze</span>
+      <div class="date-navigation" aria-label="날짜 탐색">
+        <button class="arrow" type="button" aria-label="이전 기간">‹</button>
+        <label class="period-picker"><time id="period-label">2026년 11월 30일 월요일</time><input type="date" value="2026-11-30" aria-label="날짜 선택"></label>
+        <button class="arrow" type="button" aria-label="다음 기간">›</button>
+        <button class="jump" id="jump-label" type="button">오늘</button>
+      </div>
+      <div class="view-tabs" role="tablist" aria-label="보기 전환">
+        <button type="button" role="tab" aria-selected="true" data-view="daily">일간</button>
+        <button type="button" role="tab" aria-selected="false" data-view="weekly">주간</button>
+        <button type="button" role="tab" aria-selected="false" data-view="monthly">월간</button>
+        <button type="button" role="tab" aria-selected="false" data-view="health">건강</button>
+      </div>
+      <div class="metrics"><span class="pill">완료율 <b>75%</b></span><span class="pill">남은 할일 <b>2건</b></span></div>
+      <div class="header-actions"><button class="theme" type="button">✿ Laze</button><button class="settings" type="button">설정</button></div>
+    </nav>
+  </header>
+  <main>
+    <h1 class="sr-only" id="accessible-title">일간</h1>
+    <section id="view-content" aria-label="현재 화면 내용"></section>
+  </main>
+  <script>
+    const views = {
+      daily: {
+        period: "2026년 11월 30일 월요일", jump: "오늘", title: "일간",
+        content: '<div class="content-grid"><article class="panel"><h2>시간표</h2><div class="task"><time>08:00–10:30</time>청약 공고 다시 확인</div><div class="task"><time>15:00–16:00</time>Laze/Raze 시안 리뷰</div></article><article class="panel"><h2>할일</h2><div class="task">왕숙 한신더휴 센텀 청약 접수</div><div class="task">책 30분 읽기</div></article><article class="panel"><h2>오늘 건강</h2><p>식단과 운동 기록</p><div class="task">아침 · 기록하기</div></article></div>'
+      },
+      weekly: {
+        period: "2026년 11월 30일 – 12월 6일", jump: "이번 주", title: "주간",
+        content: '<div class="week-grid">' + ["월 30", "화 1", "수 2", "목 3", "금 4", "토 5", "일 6"].map((day, i) => '<article class="week-day"><strong>' + day + '</strong>' + (i === 0 ? '<div class="task">청약 일정 확인</div>' : '') + '</article>').join('') + '</div>'
+      },
+      monthly: {
+        period: "2026년 11월", jump: "이번 달", title: "월간",
+        content: '<div class="panel"><div class="month-grid">' + Array.from({length: 35}, (_, i) => { const day = i - 5; const valid = day > 0 && day < 31; const content = valid && [12, 18, 24, 27, 30].includes(day) ? '<small>' + (day === 30 ? '완료 3 / 13 (23%)' : '할일 기록') + '</small>' : ''; return '<div class="month-day ' + (valid && content ? 'has-task ' : '') + (day === 30 ? 'selected' : '') + '">' + (valid ? day : '') + content + '</div>'; }).join('') + '</div></div>'
+      },
+      health: {
+        period: "2026년 11월 30일 – 12월 6일", jump: "이번 주", title: "건강",
+        content: '<div class="content-grid"><article class="panel"><h2>주간 식단 kcal</h2><p>월–일 기록을 한눈에</p><div class="task">기록된 식단 요약</div></article><article class="panel"><h2>이번 주 운동</h2><p>예정 및 완료한 운동</p><div class="task">운동 기록</div></article><article class="panel"><h2>주간요약</h2><p>이번 주의 흐름과 기억할 점</p></article></div>'
+      }
+    };
+    function selectView(name) {
+      const view = views[name];
+      document.getElementById("period-label").textContent = view.period;
+      document.getElementById("jump-label").textContent = view.jump;
+      document.getElementById("accessible-title").textContent = view.title + " · " + view.period;
+      document.getElementById("view-content").innerHTML = view.content;
+      document.querySelectorAll("[data-view]").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.view === name)));
+    }
+    document.querySelectorAll("[data-view]").forEach((tab) => tab.addEventListener("click", () => selectView(tab.dataset.view)));
+    selectView("daily");
+  </script>
+</body>
+</html>

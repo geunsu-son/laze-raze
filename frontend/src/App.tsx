@@ -3,19 +3,32 @@ import { Banner } from "@astryxdesign/core/Banner";
 import { Theme } from "@astryxdesign/core/theme";
 import { Button } from "@astryxdesign/core/Button";
 import { Dialog } from "@astryxdesign/core/Dialog";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { formatDate, isoWeekKey, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, todayKst, weekDates } from "./dates";
+import { formatDate, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, todayKst, weekDates } from "./dates";
 import { ComponentGallery } from "./ComponentGallery";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { DailyView, HealthView, MonthlyView, WeeklyView } from "./PlannerViews";
 import { RAZE_PRESETS, resolveRazePalette, type RazeColorOverrides } from "./razePalettes";
 import { TagChip } from "./TagChip";
 import { TAG_COLOR_PALETTES } from "./tagPalettes";
-import { TAG_COLOR_TOKENS, type HealthPhoto, type HealthRecord, type HealthWeek, type InBody, type Meal, type PlannerState, type Tag, type TagColor, type Todo, type Workout } from "./types";
+import { TAG_COLOR_TOKENS, type DiaryEntry, type HealthPhoto, type HealthRecord, type HealthWeek, type InBody, type Meal, type PlannerState, type Tag, type TagColor, type Todo, type Workout } from "./types";
 
 type View = PlannerState["prefs"]["view"];
+type PlannerFontFamily = NonNullable<PlannerState["prefs"]["fontFamily"]>;
+
+const FONT_FAMILY_OPTIONS: { value: PlannerFontFamily; label: string }[] = [
+  { value: "noto-sans-kr", label: "Noto Sans KR" },
+  { value: "pretendard", label: "Pretendard" },
+  { value: "barlow", label: "Barlow" },
+];
+const FONT_FAMILY_STACKS: Record<PlannerFontFamily, string> = {
+  "noto-sans-kr": "'Noto Sans KR', 'Noto Sans', sans-serif",
+  pretendard: "'Pretendard Variable', Pretendard, 'Noto Sans KR', sans-serif",
+  barlow: "Barlow, 'Noto Sans KR', sans-serif",
+};
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -64,6 +77,8 @@ export function usePlanner() {
     if (!data) return;
     const root = document.documentElement;
     root.dataset.plannerTheme = data.prefs.theme;
+    const fontFamily = data.prefs.fontFamily ?? "noto-sans-kr";
+    root.style.setProperty("--planner-font-family", FONT_FAMILY_STACKS[fontFamily]);
     const palette = resolveRazePalette(data.prefs.razePreset, data.prefs.razeColors);
     Object.entries(TAG_COLOR_PALETTES[data.prefs.theme]).forEach(([name, swatch]) => {
       root.style.setProperty(`--tag-${name}-bg`, swatch.bg);
@@ -93,7 +108,7 @@ export function usePlanner() {
     }
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (themeColor) themeColor.content = data.prefs.theme === "raze" ? palette.bg : "#FAF5EE";
-  }, [data?.prefs.theme, data?.prefs.razePreset, data?.prefs.razeColors]);
+  }, [data?.prefs.theme, data?.prefs.fontFamily, data?.prefs.razePreset, data?.prefs.razeColors]);
 
   const runRequest = async <T,>(path: string, method: string, body: unknown, onSuccess?: (result: T) => void) => {
     setSaveStatus("저장 중");
@@ -226,25 +241,38 @@ export function usePlanner() {
     void runRequest(`/api/routines/${encodeURIComponent(id)}`, "DELETE", {});
   };
 
-  const saveNote = (kind: "diary" | "weekly", key: string, text: string) => {
+  const saveNote = (kind: "weekly", key: string, text: string) => {
     setData((previous) => {
       if (!previous) return previous;
-      const notes = kind === "diary" ? previous.diaries : previous.weeklyNotes;
-      const next = { ...notes, [key]: { text, updatedAt: timestampKst() } };
-      return kind === "diary" ? { ...previous, diaries: next } : { ...previous, weeklyNotes: next };
+      return { ...previous, weeklyNotes: { ...previous.weeklyNotes, [key]: { text, updatedAt: timestampKst() } } };
     });
     const timerKey = `${kind}:${key}`;
     const previousTimer = noteTimers.current.get(timerKey);
     if (previousTimer) window.clearTimeout(previousTimer);
     noteTimers.current.set(timerKey, window.setTimeout(() => {
-      const endpoint = kind === "diary" ? `/api/diary/${key}` : `/api/weekly-notes/${key}`;
-      void runRequest(endpoint, "PUT", { content: text }, (result: { updatedAt: string }) => {
+      void runRequest(`/api/weekly-notes/${key}`, "PUT", { content: text }, (result: { updatedAt: string }) => {
         setData((previous) => {
           if (!previous) return previous;
-          const notes = kind === "diary" ? previous.diaries : previous.weeklyNotes;
-          if (notes[key]?.text !== text) return previous;
-          const next = { ...notes, [key]: { text, updatedAt: result.updatedAt } };
-          return kind === "diary" ? { ...previous, diaries: next } : { ...previous, weeklyNotes: next };
+          if (previous.weeklyNotes[key]?.text !== text) return previous;
+          return { ...previous, weeklyNotes: { ...previous.weeklyNotes, [key]: { text, updatedAt: result.updatedAt } } };
+        });
+      });
+      noteTimers.current.delete(timerKey);
+    }, 350));
+  };
+
+  const saveDiary = (key: string, notes: DiaryEntry[]) => {
+    setData((previous) => previous ? { ...previous, diaries: { ...previous.diaries, [key]: notes } } : previous);
+    const timerKey = `diary:${key}`;
+    const previousTimer = noteTimers.current.get(timerKey);
+    if (previousTimer) window.clearTimeout(previousTimer);
+    noteTimers.current.set(timerKey, window.setTimeout(() => {
+      void runRequest(`/api/diary/${key}`, "PUT", { notes }, (result: { notes: DiaryEntry[] }) => {
+        setData((previous) => {
+          if (!previous) return previous;
+          const current = previous.diaries[key] ?? [];
+          const unchanged = current.length === notes.length && current.every((entry, index) => entry.id === notes[index]?.id && entry.text === notes[index]?.text && entry.updatedAt === notes[index]?.updatedAt);
+          return unchanged ? { ...previous, diaries: { ...previous.diaries, [key]: result.notes } } : previous;
         });
       });
       noteTimers.current.delete(timerKey);
@@ -338,6 +366,7 @@ export function usePlanner() {
     toggleRoutine,
     deleteRoutine,
     saveNote,
+    saveDiary,
     saveHealthWeek,
     addMeal: (fields: Partial<Meal>) => saveHealthRecord<Meal>("meals", null, "POST", fields),
     patchMeal: (id: string, fields: Partial<Meal>) => saveHealthRecord<Meal>("meals", id, "PATCH", fields),
@@ -367,7 +396,22 @@ function Header({
   settingsOpen: boolean;
 }) {
   const date = data.prefs.date;
+  const view = data.prefs.view;
   const today = todayKst();
+  const isMonthly = view === "monthly";
+  const isWeekView = view === "weekly" || view === "health";
+  const periodWeek = isWeekView ? weekDates(date) : null;
+  const weekEndLabel = periodWeek ? new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    month: "long",
+    day: "numeric",
+    ...(periodWeek[0].slice(0, 4) !== periodWeek[6].slice(0, 4) ? { year: "numeric" as const } : {}),
+  }).format(new Date(`${periodWeek[6]}T00:00:00+09:00`)) : "";
+  const periodLabel = isMonthly ? monthLabel(date) : periodWeek ? `${formatDate(periodWeek[0])} – ${weekEndLabel}` : formatDate(date, true);
+  const compactPeriodLabel = isMonthly ? monthLabel(date) : periodWeek ? `${periodWeek[0].slice(5).replace("-", "/")}–${periodWeek[6].slice(5).replace("-", "/")}` : formatDate(date, true).replace(`${date.slice(0, 4)}년 `, "");
+  const jumpLabel = isMonthly ? "이번 달" : isWeekView ? "이번 주" : "오늘";
+  const previousLabel = isMonthly ? "이전 달" : isWeekView ? "이전 주" : "이전 날짜";
+  const nextLabel = isMonthly ? "다음 달" : isWeekView ? "다음 주" : "다음 날짜";
   const todayTodos = data.todos.filter((todo) => todo.date === today);
   const total = todayTodos.length;
   const completed = todayTodos.filter((todo) => todo.done).length;
@@ -378,18 +422,16 @@ function Header({
     if (data.prefs.view === "monthly") onPrefs({ date: shiftMonth(date, direction) });
     else onPrefs({ date: shiftDate(date, direction * (["weekly", "health"].includes(data.prefs.view) ? 7 : 1)) });
   };
-  const healthWeek = data.prefs.view === "health" ? weekDates(date) : null;
-
   return (
     <header className="topbar">
       <section className="topbar-inner">
         <div className="topbar-primary">
           <a className="brand" href="#" onClick={(event) => { event.preventDefault(); onPrefs({ view: "daily" }); }}>Laze/Raze</a>
-          <nav className="date-navigation" aria-label="날짜 탐색">
-            <Button label="‹" aria-label="이전 날짜" variant="ghost" size="sm" onClick={() => prevNext(-1)} />
-            <label className="date-label-picker"><time className="date-label" dateTime={date}>{healthWeek ? isoWeekKey(date) : formatDate(date, true)}</time><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
-            <Button label="›" aria-label="다음 날짜" variant="ghost" size="sm" onClick={() => prevNext(1)} />
-            <Button label={healthWeek ? "이번 주" : "오늘"} size="sm" onClick={() => onPrefs({ date: today })} />
+          <nav className="date-navigation" aria-label="기간 탐색">
+            <Button label="‹" aria-label={previousLabel} variant="ghost" size="sm" onClick={() => prevNext(-1)} />
+            <label className="date-label-picker"><span className="date-label date-label-full">{periodLabel}</span><span className="date-label date-label-compact">{compactPeriodLabel}</span><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
+            <Button label="›" aria-label={nextLabel} variant="ghost" size="sm" onClick={() => prevNext(1)} />
+            <Button label={jumpLabel} size="sm" onClick={() => onPrefs({ date: today })} />
           </nav>
         </div>
         <div className="desktop-view-tabs">
@@ -608,6 +650,7 @@ function SettingsDialog({
               <Button label="🌸 Laze" variant={data.prefs.theme === "laze" ? "primary" : "secondary"} onClick={() => onPrefs({ theme: "laze" })} />
               <Button label="⚡ Raze" variant={data.prefs.theme === "raze" ? "primary" : "secondary"} onClick={() => onPrefs({ theme: "raze" })} />
             </section>
+            <Selector label="글꼴" options={FONT_FAMILY_OPTIONS} value={data.prefs.fontFamily ?? "noto-sans-kr"} onChange={(fontFamily) => { if (fontFamily) onPrefs({ fontFamily: fontFamily as PlannerFontFamily }); }} description="앱 전체에 적용됩니다." />
             <section className="settings-petal-row">
               <Switch label="꽃잎 효과" value={data.prefs.petals !== false} onChange={(petals) => onPrefs({ petals })} isDisabled={hidePetals} size="sm" />
               <p>꽃잎 효과는 Laze에서만 사용할 수 있습니다.</p>

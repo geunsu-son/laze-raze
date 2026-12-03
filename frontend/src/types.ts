@@ -40,6 +40,11 @@ export interface Note {
   updatedAt: string;
 }
 
+export interface DiaryEntry extends Note {
+  id: string;
+  createdAt: string;
+}
+
 export interface HealthPhoto {
   id: string;
   url: string;
@@ -102,10 +107,11 @@ export interface PlannerState {
   healthWeeks: Record<string, HealthWeek>;
   routines: Routine[];
   routineLogs: Record<string, Record<string, boolean>>;
-  diaries: Record<string, Note>;
+  diaries: Record<string, DiaryEntry[]>;
   weeklyNotes: Record<string, Note>;
   prefs: {
     theme: "laze" | "raze";
+    fontFamily?: "noto-sans-kr" | "pretendard" | "barlow";
     view: "daily" | "weekly" | "monthly" | "health" | "components";
     todoView: "list" | "board";
     date: string;

@@ -132,14 +132,14 @@ def sample_state() -> dict[str, Any]:
         "routines": routines,
         "routineLogs": routine_logs,
         "diaries": {
-            "2026-11-30": {"text": "월요일이라 천천히 시동을 걸었다. 청약 일정을 확인하고, 오후에는 시안 리뷰를 마무리할 생각이다. 점심 산책은 꼭 다녀오기.", "updatedAt": "2026-11-30T08:34:00+09:00"},
-            "2026-11-29": {"text": "집에서 커피를 내려 마시며 다음 주 일정을 정리했다. 해야 할 일을 조금 적어두니 마음이 가벼워졌다.", "updatedAt": "2026-11-29T18:20:00+09:00"},
-            "2026-11-26": {"text": "바람이 차가워져서 산책 뒤 따뜻한 차를 마셨다. 저녁은 간단하게 먹고 일찍 쉬었다.", "updatedAt": "2026-11-26T21:08:00+09:00"},
+            "2026-11-30": [{"id": "diary_20261130_1", "text": "월요일이라 천천히 시동을 걸었다. 청약 일정을 확인하고, 오후에는 시안 리뷰를 마무리할 생각이다. 점심 산책은 꼭 다녀오기.", "createdAt": "2026-11-30T08:34:00+09:00", "updatedAt": "2026-11-30T08:34:00+09:00"}],
+            "2026-11-29": [{"id": "diary_20261129_1", "text": "집에서 커피를 내려 마시며 다음 주 일정을 정리했다. 해야 할 일을 조금 적어두니 마음이 가벼워졌다.", "createdAt": "2026-11-29T18:20:00+09:00", "updatedAt": "2026-11-29T18:20:00+09:00"}],
+            "2026-11-26": [{"id": "diary_20261126_1", "text": "바람이 차가워져서 산책 뒤 따뜻한 차를 마셨다. 저녁은 간단하게 먹고 일찍 쉬었다.", "createdAt": "2026-11-26T21:08:00+09:00", "updatedAt": "2026-11-26T21:08:00+09:00"}],
         },
         "weeklyNotes": {
             "2026-W49": {"text": "이번 주에는 꼭 필요한 일부터 차분히 처리하고, 저녁 산책 시간을 지켜보기.", "updatedAt": "2026-11-30T08:40:00+09:00"}
         },
-        "prefs": {"theme": "laze", "view": "daily", "todoView": "list", "date": "2026-11-30", "petals": True},
+        "prefs": {"theme": "laze", "fontFamily": "noto-sans-kr", "view": "daily", "todoView": "list", "date": "2026-11-30", "petals": True},
     }
 
 
@@ -171,6 +171,9 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
     normalized = copy.deepcopy(value)
     prefs = normalized.get("prefs")
     if isinstance(prefs, dict):
+        font_family = prefs.get("fontFamily")
+        if not isinstance(font_family, str) or font_family not in {"noto-sans-kr", "pretendard", "barlow"}:
+            prefs["fontFamily"] = "noto-sans-kr"
         baseline = prefs.get("kcalBaseline", 2200)
         prefs["kcalBaseline"] = baseline if isinstance(baseline, int) and not isinstance(baseline, bool) and 1000 <= baseline <= 5000 else 2200
         if not isinstance(prefs.get("razePreset"), str) or prefs.get("razePreset") not in RAZE_PRESETS:
@@ -356,6 +359,27 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
             normalized[collection] = []
     if not isinstance(normalized.get("healthWeeks"), dict):
         normalized["healthWeeks"] = {}
+    diaries = normalized.get("diaries")
+    if not isinstance(diaries, dict):
+        diaries = {}
+    normalized_diaries: dict[str, list[dict[str, str]]] = {}
+    for item_date, value in diaries.items():
+        if not isinstance(item_date, str):
+            continue
+        source_notes = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
+        notes: list[dict[str, str]] = []
+        for index, entry in enumerate(source_notes):
+            if not isinstance(entry, dict) or not isinstance(entry.get("text"), str):
+                continue
+            updated_at = entry.get("updatedAt") if isinstance(entry.get("updatedAt"), str) else now_kst()
+            note_id = entry.get("id") if isinstance(entry.get("id"), str) and entry["id"] else f"diary_{item_date.replace('-', '')}_{index + 1}"
+            if any(existing["id"] == note_id for existing in notes):
+                note_id = f"{note_id}_{index + 1}"
+            created_at = entry.get("createdAt") if isinstance(entry.get("createdAt"), str) else updated_at
+            notes.append({"id": note_id, "text": entry["text"], "createdAt": created_at, "updatedAt": updated_at})
+        if notes:
+            normalized_diaries[item_date] = notes
+    normalized["diaries"] = normalized_diaries
     normalized["schemaVersion"] = max(schema_version, 3)
     normalized["events"] = remaining_events
     for event in remaining_events:
@@ -1136,11 +1160,29 @@ def delete_routine(routine_id: str) -> dict[str, bool]:
 @app.put("/api/diary/{item_date}")
 def put_diary(item_date: str, payload: dict[str, Any]) -> dict[str, Any]:
     require_date(item_date)
+    notes = payload.get("notes")
+    if isinstance(notes, list):
+        record_notes: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        for entry in notes:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"].strip() or not isinstance(entry.get("text"), str):
+                raise HTTPException(status_code=422, detail="일기 메모에는 id와 text 문자열이 필요합니다.")
+            if entry["id"] in seen_ids:
+                raise HTTPException(status_code=422, detail="일기 메모 id가 중복되었습니다.")
+            seen_ids.add(entry["id"])
+            stamp = now_kst()
+            created_at = entry.get("createdAt") if isinstance(entry.get("createdAt"), str) else stamp
+            updated_at = entry.get("updatedAt") if isinstance(entry.get("updatedAt"), str) else stamp
+            record_notes.append({"id": entry["id"], "text": entry["text"], "createdAt": created_at, "updatedAt": updated_at})
+        update_state(lambda data: data["diaries"].__setitem__(item_date, record_notes) if record_notes else data["diaries"].pop(item_date, None))
+        return {"notes": record_notes}
+
     content = payload.get("content")
     if not isinstance(content, str):
-        raise HTTPException(status_code=422, detail="content 문자열이 필요합니다.")
+        raise HTTPException(status_code=422, detail="notes 배열이 필요합니다.")
     record = {"text": content, "updatedAt": now_kst()}
-    update_state(lambda data: data["diaries"].__setitem__(item_date, record))
+    legacy_id = f"diary_{item_date.replace('-', '')}_1"
+    update_state(lambda data: data["diaries"].__setitem__(item_date, [{"id": legacy_id, "text": record["text"], "createdAt": record["updatedAt"], "updatedAt": record["updatedAt"]}]))
     return {"content": record["text"], "updatedAt": record["updatedAt"]}
 
 
@@ -1158,10 +1200,12 @@ def put_weekly_note(week: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.put("/api/prefs")
 def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"theme", "view", "todoView", "date", "petals", "razePreset", "razeColors", "kcalBaseline"}
+    allowed = {"theme", "fontFamily", "view", "todoView", "date", "petals", "razePreset", "razeColors", "kcalBaseline"}
     values = {key: value for key, value in payload.items() if key in allowed}
     if "theme" in values and values["theme"] not in {"laze", "raze"}:
         raise HTTPException(status_code=422, detail="theme 값은 laze 또는 raze여야 합니다.")
+    if "fontFamily" in values and (not isinstance(values["fontFamily"], str) or values["fontFamily"] not in {"noto-sans-kr", "pretendard", "barlow"}):
+        raise HTTPException(status_code=422, detail="지원하지 않는 fontFamily입니다.")
     if "view" in values and values["view"] not in {"daily", "weekly", "monthly", "health", "components"}:
         raise HTTPException(status_code=422, detail="지원하지 않는 view입니다.")
     if "todoView" in values and values["todoView"] not in {"list", "board"}:

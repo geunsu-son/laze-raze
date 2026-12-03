@@ -1,8 +1,12 @@
-import type { CSSProperties, DragEventHandler, MouseEventHandler, PointerEventHandler } from "react";
+import { useState, type CSSProperties, type DragEventHandler, type MouseEventHandler, type PointerEventHandler } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Dialog } from "@astryxdesign/core/Dialog";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { timeMinutes } from "./dates";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { TagChip } from "./TagChip";
+import { memoPreview } from "./memoPreview";
 import type { Tag, Todo } from "./types";
 
 type Density = "comfortable" | "compact";
@@ -21,6 +25,7 @@ type TimedTodoRowProps = {
   ariaHidden?: boolean;
   draggable?: boolean;
   onToggleDone?: (done: boolean) => void;
+  onMemoSave?: (memo: string) => void;
   onEdit?: () => void;
   onDelete?: () => void;
   onClick?: MouseEventHandler<HTMLElement>;
@@ -35,6 +40,14 @@ function minutesToTime(total: number) {
   return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
 }
 
+function positionMemoTooltip(row: HTMLElement) {
+  const rect = row.getBoundingClientRect();
+  const tooltipWidth = Math.min(352, Math.max(0, window.innerWidth - 16));
+  const left = Math.max(8, Math.min(rect.right + 8, window.innerWidth - tooltipWidth - 8));
+  row.style.setProperty("--todo-memo-left", left + "px");
+  row.style.setProperty("--todo-memo-top", rect.top + rect.height / 2 + "px");
+}
+
 export function timeRange(todo: Todo) {
   const start = todo.startTime ?? "09:00";
   return start + "–" + minutesToTime(timeMinutes(start) + (todo.durationMin ?? 30));
@@ -46,6 +59,10 @@ function PencilSvg() {
 
 function TrashSvg() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18M8 6V4h8v2m3 0-.9 14H5.9L5 6m4 4v6m6-6v6" /></svg>;
+}
+
+function MemoSvg() {
+  return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 3.5h9l5 5v12H5z" /><path d="M14 3.5v5h5M8 13h8M8 17h8" /></svg>;
 }
 
 export function TodoImportantIcon() {
@@ -68,6 +85,7 @@ export function TimedTodoRow({
   ariaHidden = false,
   draggable = false,
   onToggleDone,
+  onMemoSave,
   onEdit,
   onDelete,
   onClick,
@@ -84,8 +102,11 @@ export function TimedTodoRow({
   ].filter(Boolean).join(" ");
   const memo = todo.memo.trim();
   const memoTooltipId = memo ? `todo-memo-${todo.id}` : undefined;
+  const [memoDialogOpen, setMemoDialogOpen] = useState(false);
+  const [memoMode, setMemoMode] = useState<"preview" | "edit">("preview");
+  const [memoDraft, setMemoDraft] = useState(todo.memo);
 
-  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-describedby={memoTooltipId} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-describedby={memoTooltipId} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd} onMouseEnter={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined} onFocusCapture={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined}>
     <section className="timed-todo-main">
       {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
       <strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>
@@ -94,12 +115,25 @@ export function TimedTodoRow({
     </section>
     <section className="timed-todo-controls" onClick={(event) => event.stopPropagation()}>
       <nav className="timed-todo-actions" aria-label={todo.title + " 작업"}>
+        <Button label="메모 보기" icon={<MemoSvg />} isIconOnly variant="ghost" size="sm" isDisabled={!memo} onClick={(event) => { event.stopPropagation(); setMemoDraft(todo.memo); setMemoMode("preview"); setMemoDialogOpen(true); }} />
         <Button label="수정" icon={<PencilSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); onEdit?.(); }} />
         <Button label="삭제" icon={<TrashSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); onDelete?.(); }} />
       </nav>
       <CheckboxInput label={todo.title + " 완료"} isLabelHidden className="timed-todo-checkbox" size="sm" value={todo.done} onChange={(done) => onToggleDone?.(done)} />
     </section>
-    {memo && <small id={memoTooltipId} className="todo-memo-tooltip" role="tooltip">{memo}</small>}
+    {memo && <small id={memoTooltipId} className="todo-memo-tooltip" role="tooltip">{memoPreview(memo)}</small>}
     {onResizePointerDown && <button className="timed-todo-resize" type="button" aria-label={todo.title + " 소요 시간 조절"} onPointerDown={onResizePointerDown} onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onClick={(event) => event.stopPropagation()} />}
+    {memoDialogOpen && <Dialog isOpen aria-label="할일 메모" onOpenChange={(open) => { if (!open) setMemoDialogOpen(false); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(92dvh, 900px)" padding={4}>
+      <section className="editor-dialog-content todo-memo-dialog-content">
+        <header className="dialog-heading"><h2>메모</h2><Button label="닫기" variant="ghost" onClick={() => setMemoDialogOpen(false)} /></header>
+        <strong className="todo-memo-dialog-title">{todo.title}</strong>
+        <div className="todo-memo-mode" role="group" aria-label="메모 모드">
+          <button type="button" className={memoMode === "preview" ? "is-selected" : ""} aria-pressed={memoMode === "preview"} onClick={() => setMemoMode("preview")}>미리보기</button>
+          <button type="button" className={memoMode === "edit" ? "is-selected" : ""} aria-pressed={memoMode === "edit"} onClick={() => setMemoMode("edit")}>편집</button>
+        </div>
+        {memoMode === "preview" ? <MarkdownPreview value={memoDraft} /> : <TextArea label="메모" isLabelHidden value={memoDraft} onChange={setMemoDraft} rows={14} />}
+        <footer className="dialog-actions"><Button label="닫기" variant="ghost" onClick={() => setMemoDialogOpen(false)} />{memoMode === "edit" && <Button label="저장" variant="primary" onClick={() => { onMemoSave?.(memoDraft); setMemoDialogOpen(false); }} />}</footer>
+      </section>
+    </Dialog>}
   </article>;
 }
