@@ -1,34 +1,35 @@
 from __future__ import annotations
 
 import copy
+from contextlib import asynccontextmanager
 import hmac
 import ipaddress
 import json
 import math
 import os
 import re
-import shutil
-import tempfile
-import threading
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from backend import database
+from backend import state_store
+from backend.bot_api import router as bot_api_router
+
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
-STATE_PATH = DATA_DIR / "planner.json"
 MEDIA_DIR = DATA_DIR / "media"
 MAX_MEDIA_BYTES = 10 * 1024 * 1024
 DIST_DIR = ROOT_DIR / "frontend" / "dist"
 KST = ZoneInfo("Asia/Seoul")
-_lock = threading.RLock()
 DEFAULT_CATEGORIES = ["공부", "부동산", "업무", "개인", "기타", "건강", "이동", "약속"]
 LEGACY_IMPORTANT_PRIORITIES = {"높음", "high"}
 RAZE_PRESETS = {
@@ -143,24 +144,6 @@ def sample_state() -> dict[str, Any]:
     }
 
 
-def valid_state(value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    if not isinstance(value.get("todos"), list) or not isinstance(value.get("routines"), list):
-        return False
-    if "events" in value and not isinstance(value["events"], list):
-        return False
-    if not isinstance(value.get("prefs"), dict):
-        return False
-    if not all(isinstance(value.get(key), dict) for key in ("routineLogs", "diaries", "weeklyNotes")):
-        return False
-    if not all(isinstance(row, dict) and {"id", "title"}.issubset(row) for row in value["todos"]):
-        return False
-    if not all(isinstance(row, dict) and {"id", "name", "createdAt"}.issubset(row) for row in value["routines"]):
-        return False
-    return all(key in value["prefs"] for key in ("theme", "view", "todoView", "date"))
-
-
 def normalize_important(important: Any = None, legacy_priority: Any = None) -> bool:
     if isinstance(important, bool):
         return important
@@ -174,6 +157,8 @@ def normalize_state(value: dict[str, Any]) -> dict[str, Any]:
         font_family = prefs.get("fontFamily")
         if not isinstance(font_family, str) or font_family not in {"noto-sans-kr", "pretendard", "barlow"}:
             prefs["fontFamily"] = "noto-sans-kr"
+        if prefs.get("monthWeekStartsOn") not in {"monday", "sunday"}:
+            prefs["monthWeekStartsOn"] = "sunday"
         baseline = prefs.get("kcalBaseline", 2200)
         prefs["kcalBaseline"] = baseline if isinstance(baseline, int) and not isinstance(baseline, bool) and 1000 <= baseline <= 5000 else 2200
         if not isinstance(prefs.get("razePreset"), str) or prefs.get("razePreset") not in RAZE_PRESETS:
@@ -410,55 +395,14 @@ def public_state(value: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def write_state(value: dict[str, Any]) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    temp_name: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=DATA_DIR, suffix=".tmp", delete=False) as file:
-            temp_name = file.name
-            json.dump(value, file, ensure_ascii=False, indent=2)
-            file.write("\n")
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temp_name, STATE_PATH)
-    finally:
-        if temp_name and os.path.exists(temp_name):
-            os.unlink(temp_name)
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    database.ensure_database_ready()
+    yield
 
 
-def backup_state(prefix: str = "planner-migration") -> None:
-    if not STATE_PATH.is_file():
-        return
-    backup_dir = DATA_DIR / "backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(KST).strftime("%Y%m%d-%H%M%S")
-    shutil.copy2(STATE_PATH, backup_dir / f"{prefix}-{stamp}.json")
-
-
-def read_initial_state() -> dict[str, Any]:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    try:
-        value = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        if valid_state(value):
-            normalized = normalize_state(value)
-            if normalized != value:
-                if value.get("schemaVersion") == 2 and normalized["schemaVersion"] == 3:
-                    backup_state("planner-pre-health")
-                else:
-                    backup_state()
-                write_state(normalized)
-            return normalized
-    except (OSError, json.JSONDecodeError):
-        pass
-    if STATE_PATH.exists():
-        backup_state()
-    value = normalize_state(sample_state())
-    write_state(value)
-    return value
-
-
-state: dict[str, Any] = read_initial_state()
-app = FastAPI(title="Laze/Raze Planner API", version="1.0.0")
+app = FastAPI(title="Laze/Raze Planner API", version="1.0.0", lifespan=lifespan)
+app.include_router(bot_api_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -470,17 +414,62 @@ app.add_middleware(
 
 @app.middleware("http")
 async def no_store_api(request: Request, call_next):
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    request.state.request_id = request_id
+    actor_token = state_store.set_request_actor("ui", "web", request_id)
+    expected_token = None
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/api/bot/v1/"):
         token = configured_api_token()
         if token:
             supplied = request.headers.get("X-Laze-Token")
             client_host = request.client.host if request.client else ""
             if not write_request_authorized(token, supplied, client_host):
+                state_store.reset_request_actor(actor_token)
                 return JSONResponse(status_code=401, content={"detail": "쓰기 요청에 유효한 X-Laze-Token이 필요합니다."})
-    response = await call_next(request)
+        version_error, expected_token = legacy_version_guard(request)
+        if version_error is not None:
+            state_store.reset_request_actor(actor_token)
+            return version_error
+    try:
+        response = await call_next(request)
+    finally:
+        if expected_token is not None:
+            state_store.reset_expected_version(expected_token)
+        state_store.reset_request_actor(actor_token)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Request-ID"] = request_id
     return response
+
+
+def legacy_version_guard(request: Request) -> tuple[JSONResponse | None, Any]:
+    path = unquote(request.url.path)
+    match = re.fullmatch(r"/api/(todos|tags|meals|workouts|inbody)/([^/]+)", path)
+    collection: str | None = None
+    record_id: str | None = None
+    if match and request.method in {"PATCH", "DELETE"}:
+        collection, record_id = match.groups()
+    elif request.method == "PUT" and (match := re.fullmatch(r"/api/(weekly-notes|health-weeks)/([^/]+)", path)):
+        collection = {"weekly-notes": "weeklyNotes", "health-weeks": "healthWeeks"}[match.group(1)]
+        record_id = match.group(2)
+    elif request.method == "PUT" and path == "/api/prefs":
+        collection, record_id = "prefs", "1"
+    else:
+        return None, None
+
+    current = state_store.read_state()
+    version = state_store._state_record_version(current, collection, record_id)
+    if version is None:
+        return None, None
+    supplied = request.headers.get("If-Match")
+    if supplied is None:
+        return JSONResponse(status_code=428, content={"detail": "최신 버전의 If-Match 헤더가 필요합니다."}), None
+    etag_match = re.fullmatch(r'"(.+)-v([1-9][0-9]*)"', supplied)
+    if etag_match is None or etag_match.group(1) != record_id:
+        return JSONResponse(status_code=400, content={"detail": "If-Match 형식이 올바르지 않습니다."}), None
+    if int(etag_match.group(2)) != version:
+        return JSONResponse(status_code=412, content={"detail": "다른 요청이 먼저 변경했습니다. 최신 데이터를 다시 불러오세요."}), None
+    return None, state_store.set_expected_version(collection, record_id, version)
 
 
 def configured_api_token() -> str | None:
@@ -512,8 +501,7 @@ def write_request_authorized(token: str | None, supplied: str | None, host: str)
 
 
 def state_copy() -> dict[str, Any]:
-    with _lock:
-        return copy.deepcopy(state)
+    return state_store.read_state()
 
 
 def require_date(value: str) -> str:
@@ -527,13 +515,7 @@ def require_date(value: str) -> str:
 
 
 def update_state(change) -> dict[str, Any]:
-    global state
-    with _lock:
-        next_state = copy.deepcopy(state)
-        change(next_state)
-        write_state(next_state)
-        state = next_state
-        return copy.deepcopy(state)
+    return state_store.update_state(change)
 
 
 def new_id(prefix: str) -> str:
@@ -654,13 +636,14 @@ def create_or_upsert_health_record(collection: str, payload: dict[str, Any], res
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
     external_id = payload.get("externalId")
+    source = payload.get("source", "ui")
     record_id = ""
     created = True
 
     def change(data: dict[str, Any]) -> None:
         nonlocal record_id, created
         rows = data[collection]
-        existing = next((row for row in rows if external_id and row.get("externalId") == external_id), None)
+        existing = next((row for row in rows if external_id and row.get("externalId") == external_id and row.get("source", "ui") == source), None)
         item = normalize_health_record(collection, payload, existing)
         record_id = item["id"]
         created = existing is None
@@ -898,8 +881,8 @@ def put_health_week(week: str, payload: dict[str, Any]) -> dict[str, Any]:
         }
         data["healthWeeks"][week] = record
 
-    update_state(change)
-    return record
+    result = update_state(change)
+    return result["healthWeeks"][week]
 
 
 @app.get("/api/health-overview")
@@ -1052,18 +1035,7 @@ def delete_tag(tag_id: str) -> dict[str, bool]:
 
 @app.put("/api/state")
 def put_state(payload: dict[str, Any]) -> dict[str, Any]:
-    if not valid_state(payload):
-        raise HTTPException(status_code=422, detail="planner 상태의 기본 구조가 올바르지 않습니다.")
-    global state
-    with _lock:
-        incoming = copy.deepcopy(payload)
-        incoming_events = incoming.get("events", [])
-        existing_events = state.get("events", [])
-        incoming["events"] = incoming_events + [event for event in existing_events if event not in incoming_events]
-        next_state = normalize_state(incoming)
-        write_state(next_state)
-        state = next_state
-        return public_state(state)
+    raise HTTPException(status_code=405, detail="전체 상태 교체는 지원하지 않습니다. 레코드별 API를 사용하세요.")
 
 
 @app.post("/api/todos", status_code=201)
@@ -1103,8 +1075,8 @@ def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
             payload.get("tagIds", []), payload.get("primaryTagId"), data["tags"], "primaryTagId" in payload
         )
         data["todos"].append(todo)
-    update_state(change)
-    return todo
+    result = update_state(change)
+    return next(item for item in result["todos"] if item["id"] == todo["id"])
 
 
 @app.patch("/api/todos/{item_id}")
@@ -1174,8 +1146,8 @@ def put_diary(item_date: str, payload: dict[str, Any]) -> dict[str, Any]:
             created_at = entry.get("createdAt") if isinstance(entry.get("createdAt"), str) else stamp
             updated_at = entry.get("updatedAt") if isinstance(entry.get("updatedAt"), str) else stamp
             record_notes.append({"id": entry["id"], "text": entry["text"], "createdAt": created_at, "updatedAt": updated_at})
-        update_state(lambda data: data["diaries"].__setitem__(item_date, record_notes) if record_notes else data["diaries"].pop(item_date, None))
-        return {"notes": record_notes}
+        result = update_state(lambda data: data["diaries"].__setitem__(item_date, record_notes) if record_notes else data["diaries"].pop(item_date, None))
+        return {"notes": result["diaries"].get(item_date, [])}
 
     content = payload.get("content")
     if not isinstance(content, str):
@@ -1194,13 +1166,14 @@ def put_weekly_note(week: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(content, str):
         raise HTTPException(status_code=422, detail="content 문자열이 필요합니다.")
     record = {"text": content, "updatedAt": now_kst()}
-    update_state(lambda data: data["weeklyNotes"].__setitem__(week, record))
-    return {"content": record["text"], "updatedAt": record["updatedAt"]}
+    result = update_state(lambda data: data["weeklyNotes"].__setitem__(week, record))
+    saved = result["weeklyNotes"][week]
+    return {"content": saved["text"], "updatedAt": saved["updatedAt"], "version": saved["version"]}
 
 
 @app.put("/api/prefs")
 def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
-    allowed = {"theme", "fontFamily", "view", "todoView", "date", "petals", "razePreset", "razeColors", "kcalBaseline"}
+    allowed = {"theme", "fontFamily", "view", "todoView", "date", "petals", "razePreset", "razeColors", "kcalBaseline", "monthWeekStartsOn"}
     values = {key: value for key, value in payload.items() if key in allowed}
     if "theme" in values and values["theme"] not in {"laze", "raze"}:
         raise HTTPException(status_code=422, detail="theme 값은 laze 또는 raze여야 합니다.")
@@ -1210,6 +1183,8 @@ def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="지원하지 않는 view입니다.")
     if "todoView" in values and values["todoView"] not in {"list", "board"}:
         raise HTTPException(status_code=422, detail="todoView 값은 list 또는 board여야 합니다.")
+    if "monthWeekStartsOn" in values and values["monthWeekStartsOn"] not in {"monday", "sunday"}:
+        raise HTTPException(status_code=422, detail="monthWeekStartsOn 값은 monday 또는 sunday여야 합니다.")
     if "date" in values:
         require_date(str(values["date"]))
     if "kcalBaseline" in values and (isinstance(values["kcalBaseline"], bool) or not isinstance(values["kcalBaseline"], int) or not 1000 <= values["kcalBaseline"] <= 5000):
@@ -1227,12 +1202,7 @@ def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/api/reset")
 def reset_state() -> dict[str, Any]:
-    global state
-    with _lock:
-        next_state = normalize_state(sample_state())
-        write_state(next_state)
-        state = next_state
-        return public_state(state)
+    return public_state(state_store.replace_state(normalize_state(sample_state())))
 
 
 @app.get("/{path:path}", include_in_schema=False)
@@ -1261,3 +1231,8 @@ def frontend_fallback(path: str):
 @app.exception_handler(HTTPException)
 async def no_store_http_exception(request: Request, exc: HTTPException):
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers={"Cache-Control": "no-store"})
+
+
+@app.exception_handler(state_store.StaleStateVersion)
+async def stale_state_version(request: Request, exc: state_store.StaleStateVersion):
+    return JSONResponse(status_code=412, content={"detail": "다른 요청이 먼저 변경했습니다. 최신 데이터를 다시 불러오세요."}, headers={"Cache-Control": "no-store"})
