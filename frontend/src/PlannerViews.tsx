@@ -134,7 +134,7 @@ function TodoTagPicker({ tags, tagIds, primaryTagId, onChange }: { tags: Tag[]; 
   </section>;
 }
 
-function TodoEditor({ todo, tags, onSave, onClose }: { todo: Todo; tags: Tag[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void }) {
+function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tags: Tag[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void; onDelete?: () => void }) {
   const [title, setTitle] = useState(todo.title);
   const [tagIds, setTagIds] = useState(todo.tagIds);
   const [primaryTagId, setPrimaryTagId] = useState(todo.primaryTagId);
@@ -177,7 +177,7 @@ function TodoEditor({ todo, tags, onSave, onClose }: { todo: Todo; tags: Tag[]; 
         </div></header>
           {memoMode === "edit" ? <TextArea label="메모" isLabelHidden value={memo} onChange={setMemo} rows={6} /> : <MarkdownPreview value={memo} />}
         </section>
-        <footer className="dialog-actions">{todo.startTime && <Button label="시간 해제" type="button" variant="ghost" onClick={() => save(true)} />}<Button label="취소" type="button" variant="ghost" onClick={onClose} /><Button label="저장" type="submit" variant="primary" /></footer>
+        <footer className="dialog-actions">{onDelete && <Button label="삭제" type="button" variant="ghost" className="dialog-delete-action" onClick={() => { if (window.confirm("이 할일을 삭제할까요?")) { onDelete(); onClose(); } }} />}{todo.startTime && <Button label="시간 해제" type="button" variant="ghost" onClick={() => save(true)} />}<Button label="취소" type="button" variant="ghost" onClick={onClose} /><Button label="저장" type="submit" variant="primary" /></footer>
       </form>
     </section>
   </Dialog>;
@@ -288,6 +288,7 @@ const MOBILE_HOUR_HEIGHT = 42;
 const DAY_START_MINUTES = 7 * 60;
 const DAY_END_MINUTES = 24 * 60;
 const MIN_TIMEBLOCK_HEIGHT = 56;
+const LANE_MIN_HEIGHT = 28;
 
 function snapQuarter(value: number) {
   return Math.round(value / 15) * 15;
@@ -319,8 +320,11 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
     const sorted = todos.map((todo) => {
       const start = timeMinutes(todo.startTime ?? "09:00");
       const end = start + (todo.durationMin ?? 30);
-      return { todo, start: Math.max(DAY_START_MINUTES, start), end: Math.min(DAY_END_MINUTES, end) };
-    }).filter((item) => item.start < DAY_END_MINUTES && item.end > DAY_START_MINUTES && item.end > item.start).sort((a, b) => a.start - b.start || b.end - a.end);
+      const clampedStart = Math.max(DAY_START_MINUTES, start);
+      const clampedEnd = Math.min(DAY_END_MINUTES, end);
+      const laneEnd = Math.min(DAY_END_MINUTES, Math.max(clampedEnd, clampedStart + Math.ceil((LANE_MIN_HEIGHT * 60) / hourHeight)));
+      return { todo, start: clampedStart, end: clampedEnd, laneEnd };
+    }).filter((item) => item.start < DAY_END_MINUTES && item.end > DAY_START_MINUTES && item.end > item.start).sort((a, b) => a.start - b.start || b.laneEnd - a.laneEnd);
     const groups: typeof sorted[] = [];
     let group: typeof sorted = [];
     let groupEnd = Number.NEGATIVE_INFINITY;
@@ -331,7 +335,7 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
         groupEnd = Number.NEGATIVE_INFINITY;
       }
       group.push(item);
-      groupEnd = Math.max(groupEnd, item.end);
+      groupEnd = Math.max(groupEnd, item.laneEnd);
     }
     if (group.length) groups.push(group);
     return groups.flatMap((overlapGroup) => {
@@ -340,8 +344,8 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
         let column = columnEnds.findIndex((end) => end <= item.start);
         if (column < 0) {
           column = columnEnds.length;
-          columnEnds.push(item.end);
-        } else columnEnds[column] = item.end;
+          columnEnds.push(item.laneEnd);
+        } else columnEnds[column] = item.laneEnd;
         return { ...item, column };
       });
       const columnCount = columnEnds.length;
@@ -521,7 +525,7 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
       </section>
       {current && <p className="current-time-line" style={{ top: currentTop + "px" }} aria-hidden="true"><span className="current-time-badge">{current}</span><span className="current-time-rule" /></p>}
     </section>
-    {editing && <TodoEditor todo={editing} tags={tags} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} />}
+    {editing && <TodoEditor todo={editing} tags={tags} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(editing.id)} />}
     {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3><section className="todo-list">{offHours.map((todo) => <TimedTodoRow key={todo.id} todo={todo} primaryTag={primaryTagFor(todo, tags)} variant="list" showTime onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onMemoSave={(memo) => actions.patchTodo(todo.id, { memo })} onEdit={() => setEditingId(todo.id)} onDelete={() => actions.deleteTodo(todo.id)} />)}</section></section>}
     {addingAt && <TodoComposer date={date} startTime={addingAt} durationMin={30} actions={actions} tags={tags} onClose={() => setAddingAt(null)} />}
   </Panel>;
