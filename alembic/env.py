@@ -1,6 +1,10 @@
 from logging.config import fileConfig
+import os
+from pathlib import Path
+
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
+from sqlalchemy.engine import URL
 
 from alembic import context
 
@@ -16,6 +20,25 @@ if config.config_file_name is not None:
 from backend.database import Base
 
 target_metadata = Base.metadata
+
+
+def explicit_database_url() -> str:
+    x_database_url = context.get_x_argument(as_dictionary=True).get("db_url")
+    configured_url = config.get_main_option("sqlalchemy.url")
+    database_path = os.environ.get("LAZE_DATABASE_PATH")
+    if x_database_url:
+        url = x_database_url
+    elif configured_url:
+        url = configured_url
+    elif database_path:
+        url = URL.create("sqlite", database=str(Path(database_path).expanduser().resolve())).render_as_string(hide_password=False)
+    else:
+        raise RuntimeError(
+            "Alembic requires an explicit database URL: use -x db_url=sqlite:///... "
+            "or set LAZE_DATABASE_PATH."
+        )
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    return url
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -35,7 +58,7 @@ def run_migrations_offline() -> None:
     script output.
 
     """
-    url = config.get_main_option("sqlalchemy.url")
+    url = explicit_database_url()
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -55,6 +78,7 @@ def run_migrations_online() -> None:
     and associate a connection with the context.
 
     """
+    explicit_database_url()
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",

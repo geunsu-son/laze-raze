@@ -779,7 +779,7 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/health")
 def health() -> dict[str, bool]:
-    return {"ok": True}
+    return {"ok": True, "resetEnabled": os.environ.get("LAZE_ALLOW_RESET") == "1"}
 
 
 @app.get("/api/state")
@@ -1201,7 +1201,12 @@ def put_prefs(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/reset")
-def reset_state() -> dict[str, Any]:
+def reset_state(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    if os.environ.get("LAZE_ALLOW_RESET") != "1":
+        raise HTTPException(status_code=403, detail="데이터 초기화가 비활성화되어 있습니다.")
+    if not isinstance(payload, dict) or payload.get("confirm") != "RESET-ALL-DATA":
+        raise HTTPException(status_code=403, detail='초기화하려면 {"confirm":"RESET-ALL-DATA"}가 필요합니다.')
+    database.backup_database("planner-pre-reset")
     return public_state(state_store.replace_state(normalize_state(sample_state())))
 
 

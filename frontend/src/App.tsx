@@ -45,6 +45,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function usePlanner() {
   const [data, setData] = useState<PlannerState | null>(null);
+  const [resetEnabled, setResetEnabled] = useState(false);
   const [error, setError] = useState("");
   const [saveStatus, setSaveStatus] = useState("서버에 연결 중");
   const noteTimers = useRef(new Map<string, number>());
@@ -99,6 +100,9 @@ export function usePlanner() {
 
   useEffect(() => {
     void reload();
+    void requestJson<{ resetEnabled?: boolean }>("/api/health")
+      .then((health) => setResetEnabled(health.resetEnabled === true))
+      .catch(() => setResetEnabled(false));
     return () => noteTimers.current.forEach((timer) => window.clearTimeout(timer));
   }, []);
 
@@ -371,7 +375,7 @@ export function usePlanner() {
     noteTimers.current.clear();
     setSaveStatus("샘플 불러오는 중");
     try {
-      const samples = await queuedRequest<PlannerState>("/api/reset", { method: "POST" });
+      const samples = await queuedRequest<PlannerState>("/api/reset", { method: "POST", body: JSON.stringify({ confirm: "RESET-ALL-DATA" }) });
       setData(samples);
       setError("");
       setSaveStatus("샘플 데이터로 초기화됨");
@@ -383,6 +387,7 @@ export function usePlanner() {
 
   return {
     data,
+    resetEnabled,
     error,
     saveStatus,
     reload,
@@ -415,12 +420,14 @@ export function usePlanner() {
 
 function Header({
   data,
+  resetEnabled,
   onPrefs,
   onReset,
   onOpenSettings,
   settingsOpen,
 }: {
   data: PlannerState;
+  resetEnabled: boolean;
   onPrefs: (values: Partial<PlannerState["prefs"]>) => void;
   onReset: () => void;
   onOpenSettings: () => void;
@@ -512,14 +519,14 @@ function Header({
             size="sm"
           />
         </section>
-        <Button
+        {resetEnabled && <Button
           label="샘플 초기화"
           className="header-reset-button"
           variant="ghost"
           onClick={() => {
             if (window.confirm("샘플 데이터로 돌아갈까요? 직접 수정한 내용은 사라집니다.")) onReset();
           }}
-        />
+        />}
       </section>
     </header>
   );
@@ -628,12 +635,14 @@ function TagManager({ data, actions }: { data: PlannerState; actions: TagActions
 
 function SettingsDialog({
   data,
+  resetEnabled,
   onPrefs,
   tagActions,
   onReset,
   onClose,
 }: {
   data: PlannerState;
+  resetEnabled: boolean;
   onPrefs: (values: Partial<PlannerState["prefs"]>) => void;
   tagActions: TagActions;
   onReset: () => void;
@@ -740,12 +749,12 @@ function SettingsDialog({
             />
             <section className="settings-theme-controls">
               <Button label="컴포넌트 미리보기" variant="secondary" onClick={() => { onPrefs({ view: "components" }); onClose(); }} />
-              <Button label="샘플 초기화" variant="ghost" onClick={() => {
+              {resetEnabled && <Button label="샘플 초기화" variant="ghost" onClick={() => {
                 if (window.confirm("샘플 데이터로 돌아갈까요? 직접 수정한 내용은 사라집니다.")) {
                   onReset();
                   onClose();
                 }
-              }} />
+              }} />}
             </section>
             <form className="settings-baseline-form" onSubmit={(event) => {
               event.preventDefault();
@@ -803,8 +812,8 @@ export default function App() {
   return (
     <Theme theme={neutralTheme} mode={themeMode}>
       <>
-        <Header data={data} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} />
-        {settingsOpen && <SettingsDialog data={data} onPrefs={planner.updatePrefs} tagActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} />}
+        <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} />
+        {settingsOpen && <SettingsDialog data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} tagActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} />}
         {data.prefs.theme === "laze" && data.prefs.petals !== false && <Petals />}
         <main className="app-shell">
           {planner.error && <section className="api-error"><Banner status="error" title="저장하지 못했습니다" description={planner.error} /></section>}

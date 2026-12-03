@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from alembic import command
 from alembic.config import Config
@@ -17,6 +19,7 @@ DATA_DIR = ROOT_DIR / "data"
 STATE_PATH = DATA_DIR / "planner.json"
 DEFAULT_DATABASE_PATH = DATA_DIR / "planner.sqlite3"
 DATABASE_PATH = Path(os.environ.get("LAZE_DATABASE_PATH", DEFAULT_DATABASE_PATH)).resolve()
+KST = ZoneInfo("Asia/Seoul")
 
 
 def utc_now_ms() -> int:
@@ -285,6 +288,17 @@ def configure_database(path: str | Path) -> None:
     engine.dispose()
     engine = _make_engine(DATABASE_PATH)
     SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def backup_database(prefix: str = "planner-before-reset") -> Path:
+    backup_dir = DATABASE_PATH.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(KST).strftime("%Y%m%d-%H%M%S-%f")
+    backup_path = backup_dir / f"{prefix}-{stamp}.sqlite3"
+    with sqlite3.connect(DATABASE_PATH, timeout=5) as source:
+        with sqlite3.connect(backup_path) as destination:
+            source.backup(destination)
+    return backup_path
 
 
 def run_migrations() -> None:

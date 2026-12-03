@@ -37,6 +37,8 @@ To include an active-page snapshot exported from Notion before the first import,
 
 The command writes timestamped backups of `planner.json`, the Notion snapshot, and media, imports into a staging database, checks row counts and SQLite integrity, then renames the verified database to `data/planner.sqlite3`. It refuses to overwrite an existing database. The snapshot must include active-page URL lists for TODO, project, health, and diary sources; pages absent from those lists are skipped, so archived and trash pages are not imported. Records are selected by their 2026 date in KST; TODO `생각/메모` pages become diary notes, and daily routine checkboxes become routine logs. Existing records with matching Notion IDs are kept so the import fills missing rows without overwriting edits made in Laze/Raze. Keep `planner.json` and its backups until the new server and UI have been reviewed. On later starts, Alembic applies pending migrations automatically. The server refuses startup when `planner.json` exists but the SQLite database has not been migrated.
 
+Alembic has no default database URL. For direct CLI use, pass `-x db_url=sqlite:///...` or set `LAZE_DATABASE_PATH`; the app's `run_migrations()` supplies the URL from its configured database. `/api/reset` is disabled unless the server has `LAZE_ALLOW_RESET=1`, and an enabled request must include `{"confirm":"RESET-ALL-DATA"}`. An allowed reset first writes a consistent SQLite backup under `data/backups/`.
+
 FastAPI exposes the generated OpenAPI reference at `/docs`, `/redoc`, and `/openapi.json`. Bot routes live under `/api/bot/v1`; they accept only scoped `X-Laze-Token` tokens and resource-level writes. Create or rotate one after migration:
 
 ```powershell
@@ -50,7 +52,7 @@ The create command prints the secret once. Store it in the bot's secret store. T
 
 `backend/main.py` exposes the planner REST API and serves `frontend/dist` with an SPA fallback. All generated timestamps and the current-time indicator use Asia/Seoul (KST). Diary API payloads use `{ "content": "..." }` and persist as the compatible `diaries[date].text` field. Weekly notes use the same content mapping.
 
-The SQLite database, migration backups, and media are local application data and are excluded from Git. `/api/reset` restores the Korean sample centered on November 30, 2026. `/api/state` remains a UI compatibility read; whole-state `PUT /api/state` is disabled.
+The SQLite database, migration backups, and media are local application data and are excluded from Git. `/api/reset` can restore the Korean sample centered on November 30, 2026 only when explicitly enabled and confirmed as described above. `/api/state` remains a UI compatibility read; whole-state `PUT /api/state` is disabled.
 
 Planner state uses `schemaVersion: 3`. Todo classification uses reusable `tags` with `tagIds` and `primaryTagId`; the one-time migration converts the former categories to tags. Routines remain separate and have no tags.
 
