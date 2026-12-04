@@ -19,7 +19,7 @@ npm install
 npm run build
 ```
 
-Vite proxies `/api` to `http://127.0.0.1:8789`, matching the operator-managed local server. The existing vanilla listener remains untouched until the operator replaces it. To use a separate local backend during development, change the Vite proxy target to an available port and start `uvicorn backend.main:app` from the repository root on that same port.
+Vite proxies `/api` to `http://127.0.0.1:8789`, the operator-managed SQLite service backed by `data/planner.sqlite3`. To use a separate local backend during development, change the Vite proxy target to an available port and start `uvicorn backend.main:app` from the repository root on that same port.
 
 ### One-time JSON migration
 
@@ -47,6 +47,71 @@ FastAPI exposes the generated OpenAPI reference at `/docs`, `/redoc`, and `/open
 ```
 
 The create command prints the secret once. Store it in the bot's secret store. To rotate, run `create` again for the same name and replace the stored value; to revoke without replacement, use `revoke`.
+
+## Bot API v1
+
+Every /api/bot/v1 route requires X-Laze-Token. Missing or invalid tokens return 401; a valid token without the route scope returns 403. The available scopes are read:summary, read:todos, read:health, write:todos, write:meals, write:workouts, read:routines, write:routines, read:inbody, write:inbody, write:health_weeks, write:weekly_notes, read:diary, and write:diary.
+
+| Method and path | Scope | Body or behavior |
+| --- | --- | --- |
+| GET /api/bot/v1/routines | read:routines | Active routines with zero-based order matching the UI order |
+| GET /api/bot/v1/routine-logs?from=YYYY-MM-DD&to=YYYY-MM-DD | read:routines | Inclusive per-day/per-routine states; range is limited to 93 days |
+| PUT /api/bot/v1/routines/{routine_id}/logs/{date} | write:routines | {"done": true} or {"done": false} |
+| GET /api/bot/v1/inbody?from=YYYY-MM-DD&to=YYYY-MM-DD; GET /api/bot/v1/inbody/{id} | read:inbody | List or read a record; date filters are optional |
+| POST /api/bot/v1/inbody | write:inbody | date, optional time, title, content, comment, optional metrics (weightKg, muscleKg, fatPct), optional externalId |
+| PATCH /api/bot/v1/inbody/{id} | write:inbody | Only supplied fields; send the current ETag in If-Match |
+| GET /api/bot/v1/health-weeks?from=YYYY-Www&to=YYYY-Www; GET /api/bot/v1/health-weeks/{week} | read:health | Read weekly summary and comment |
+| PUT /api/bot/v1/health-weeks/{week} | write:health_weeks | Upsert {"summary": "...", "comment": "..."} |
+| GET /api/bot/v1/weekly-notes/{week} | read:summary | Read weekly content; GET /week?week=YYYY-Www also includes weeklyNote |
+| PUT /api/bot/v1/weekly-notes/{week} | write:weekly_notes | Upsert {"content": "..."} |
+| GET /api/bot/v1/diary?from=YYYY-MM-DD&to=YYYY-MM-DD; GET /api/bot/v1/diary/{date} | read:diary | Read diary entries; a date response contains an entries array |
+| PUT /api/bot/v1/diary/{date} | write:diary | Create or replace this bot's markdown entry using {"content": "..."} |
+| PATCH /api/bot/v1/diary/{date} | write:diary | Partially update this bot's entry using {"content": "..."} and If-Match |
+
+Example writes (the placeholder token should stay in a secret store):
+
+```http
+PUT /api/bot/v1/routines/routine_123/logs/2026-12-03
+X-Laze-Token: <token>
+Idempotency-Key: routine-2026-12-03
+Content-Type: application/json
+
+{"done":true}
+
+POST /api/bot/v1/inbody
+X-Laze-Token: <token>
+Idempotency-Key: inbody-2026-12-03
+Content-Type: application/json
+
+{"date":"2026-12-03","title":"checkup","metrics":{"weightKg":70.4,"fatPct":21.2},"externalId":"coach:inbody:2026-12-03"}
+
+PUT /api/bot/v1/health-weeks/2026-W49
+X-Laze-Token: <token>
+Idempotency-Key: health-week-2026-W49
+Content-Type: application/json
+
+{"summary":"Walked regularly","comment":"Rested well"}
+
+PUT /api/bot/v1/weekly-notes/2026-W49
+X-Laze-Token: <token>
+Idempotency-Key: weekly-note-2026-W49
+Content-Type: application/json
+
+{"content":"Plan next week"}
+
+PUT /api/bot/v1/diary/2026-12-03
+X-Laze-Token: <token>
+Idempotency-Key: diary-2026-12-03
+Content-Type: application/json
+
+{"content":"## Daily note\nMarkdown is preserved."}
+```
+
+Week keys use ISO week format YYYY-Www (for example, 2026-W49); from and to are inclusive ISO week keys. Diary storage allows multiple entries per date. Bot PUT and PATCH address one stable entry per bot token and date, so other entries for the same day remain intact. Routines are ordered by created_at, then id, matching the UI's stored order.
+
+All bot writes accept Idempotency-Key; a repeated key and identical request replays the original response. Existing-record PATCH requests and routine/weekly PUT requests require the current ETag in If-Match (428 if missing, 412 if stale). Diary PUT checks If-Match when supplied for an existing entry. InBody externalId is unique per bot source; conflicting content returns 409. Audit rows record the bot token name and changed field names only. The bot API has no DELETE routes and does not accept media uploads or a write:media scope.
+
+The read-only UI endpoint GET /api/bot-tokens returns token names, scopes, lifecycle timestamps, and revocation state. It never returns token values, hashes, prefixes, or IDs.
 
 ## Data and dates
 

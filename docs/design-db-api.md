@@ -1,6 +1,6 @@
 # Laze/Raze DB·봇 API 설계 요약
 
-> 상태: DB/API 구현 및 Notion 2026 활성 데이터 SQLite 적재·검증 완료 · 8789 운영 프로세스 전환은 미실시 · 2026-12-03
+> 상태: DB/API 구현 및 Notion 2026 활성 데이터 SQLite 적재·검증 완료 · 8789 운영 서버는 data/planner.sqlite3 사용 중 · Bot API v1 확장 작업 · 2026-12-04
 
 ## 권고안
 
@@ -68,7 +68,71 @@ Content-Type: application/json
 - 기존 planner 레코드와 합쳐 `data/planner.sqlite3`에 적재했다. 최종 행 수는 todos 218, tags 31, todo_tags 89, routines 3, routine_logs 216, diaries 13, meals 228, workouts 53, inbody_records 2, health_weeks 9, prefs 1이다. Notion에서 새로 추가한 항목은 todos 188, routine_logs 126, meals 145, workouts 31, inbody 2, healthWeeks 9이며 기존 항목은 유지했다.
 - TODO의 `생각/메모` 13건은 모두 JSON에 같은 Notion ID의 다이어리 항목이 이미 있어 중복 생성 없이 일기에서 보존됐다. `할일/메모`도 같은 다이어리 변환 규칙을 적용한다. 이번 스냅샷에서는 `할일/메모` 라벨은 발견되지 않았다.
 - 마이그레이션 보고서 `status=verified`, `PRAGMA integrity_check=ok`, 외래 키 오류 0건이다. 원본 JSON SHA-256은 `f7bc63d7…f11676`, Notion 스냅샷 백업 SHA-256은 `5ed10206…64d1f`이며 양쪽 모두 보고서와 일치한다. 상세 보고서는 `data/backups/planner-pre-sqlite-20261203-191813-483041/migration-report.json`이다.
-- 원본 `planner.json`은 수정하지 않았다. SQLite 파일은 생성했지만 8789를 재시작하지 않아 현재 운영 프로세스는 이전 상태를 계속 제공한다. DB 코드로 운영 전환 및 실제 UI/bot 요청 확인은 별도 단계다.
+- 원본 planner.json은 수정하지 않았다. 8789 운영 서버는 이제 data/planner.sqlite3를 사용한다. 이 문서는 이번 봇 API 확장 범위를 추가로 기록한다.
+
+## Bot API v1 확장
+
+모든 /api/bot/v1 경로는 X-Laze-Token을 요구한다. 토큰이 없거나 유효하지 않으면 401, 필요한 scope가 없으면 403이다. 외부에 미디어를 올리는 경로와 write:media scope는 제공하지 않는다.
+
+| Method | 경로 | Scope | 요청·응답 |
+|---|---|---|---|
+| GET | /api/bot/v1/routines | read:routines | 보관되지 않은 루틴을 id, name, 0부터 시작하는 order, createdAt, updatedAt, version, source와 함께 반환한다. 순서는 UI와 동일하게 created_at, id 기준이다. |
+| GET | /api/bot/v1/routine-logs?from=YYYY-MM-DD&to=YYYY-MM-DD | read:routines | 포함 범위 내 각 날짜와 활성 루틴의 done 상태를 반환한다. 기간은 최대 93일이다. 항목의 etag와 version으로 기존 로그를 갱신한다. |
+| PUT | /api/bot/v1/routines/{routine_id}/logs/{date} | write:routines | {"done": true} 또는 {"done": false}. 이미 로그가 있으면 If-Match가 필요하다. |
+| GET | /api/bot/v1/inbody?from=YYYY-MM-DD&to=YYYY-MM-DD | read:inbody | 인바디 목록을 반환한다. from과 to는 선택 사항이다. |
+| GET | /api/bot/v1/inbody/{id} | read:inbody | 인바디 한 건과 ETag를 반환한다. |
+| POST | /api/bot/v1/inbody | write:inbody | date 필수, time/title/content/comment 선택, metrics 객체(weightKg, muscleKg, fatPct)와 externalId 선택. |
+| PATCH | /api/bot/v1/inbody/{id} | write:inbody | 보낸 필드만 바꾸며 현재 ETag를 If-Match로 보낸다. |
+| GET | /api/bot/v1/health-weeks?from=YYYY-Www&to=YYYY-Www | read:health | ISO 주 키 범위로 주간 summary와 comment를 반환한다. |
+| GET | /api/bot/v1/health-weeks/{week} | read:health | ISO 주 한 건을 반환한다. 없으면 빈 summary/comment, version 0을 반환한다. |
+| PUT | /api/bot/v1/health-weeks/{week} | write:health_weeks | {"summary": "...", "comment": "..."}로 새 주를 만들거나 교체한다. 기존 주는 If-Match가 필요하다. |
+| GET | /api/bot/v1/weekly-notes/{week} | read:summary | 주간 메모 content를 반환한다. /api/bot/v1/week?week=YYYY-Www 응답에도 weeklyNote가 포함된다. |
+| PUT | /api/bot/v1/weekly-notes/{week} | write:weekly_notes | {"content": "..."}로 주간 메모를 upsert한다. 기존 메모는 If-Match가 필요하다. |
+| GET | /api/bot/v1/diary?from=YYYY-MM-DD&to=YYYY-MM-DD | read:diary | 날짜 범위의 다이어리 항목을 반환한다. 범위는 선택 사항이다. |
+| GET | /api/bot/v1/diary/{date} | read:diary | 해당 날짜의 entries 배열을 반환한다. |
+| PUT | /api/bot/v1/diary/{date} | write:diary | {"content": "Markdown"}으로 이 봇의 날짜별 항목을 만들거나 교체한다. 기존 항목에서 If-Match를 보내면 버전을 확인한다. |
+| PATCH | /api/bot/v1/diary/{date} | write:diary | {"content": "Markdown"}으로 이 봇의 날짜별 항목을 일부 수정한다. 현재 If-Match가 필요하다. |
+| GET | /api/bot/v1/day?date=YYYY-MM-DD | read:summary | 기존 routines.done/total 필드는 유지하고 routines.items([{id, name, done}])를 추가한다. |
+
+요청 예시:
+
+```http
+POST /api/bot/v1/inbody HTTP/1.1
+X-Laze-Token: <token>
+Idempotency-Key: health-coach-inbody-2026-12-03
+Content-Type: application/json
+
+{"date":"2026-12-03","title":"checkup","metrics":{"weightKg":70.4,"fatPct":21.2},"externalId":"health-coach:inbody:2026-12-03"}
+
+PUT /api/bot/v1/health-weeks/2026-W49 HTTP/1.1
+X-Laze-Token: <token>
+Idempotency-Key: health-week-2026-W49
+Content-Type: application/json
+
+{"summary":"Walked regularly","comment":"Rested well"}
+
+PUT /api/bot/v1/weekly-notes/2026-W49 HTTP/1.1
+X-Laze-Token: <token>
+Idempotency-Key: weekly-note-2026-W49
+Content-Type: application/json
+
+{"content":"Plan next week"}
+
+PUT /api/bot/v1/diary/2026-12-03 HTTP/1.1
+X-Laze-Token: <token>
+Idempotency-Key: diary-2026-12-03
+Content-Type: application/json
+
+{"content":"## Daily note\nMarkdown is preserved."}
+```
+
+주간 키는 ISO 8601 주차 형식 YYYY-Www를 사용한다(예: 2026-W49). weekly-notes와 health-weeks 테이블의 iso_week 키도 이 형식이다. health-weeks 범위의 from/to는 이 주 키를 사용한다.
+
+새로운 모든 쓰기 요청은 Idempotency-Key 재전송을 지원한다. 기존 레코드 수정은 ETag와 If-Match로 낙관적 동시성을 검사한다. PATCH와 routine log, health week, weekly note의 기존 레코드 PUT은 If-Match 누락 시 428, 오래된 값이면 412다. Diary PUT은 기존 봇 항목에 If-Match를 보낸 경우 검사하고, PATCH는 If-Match를 요구한다. InBody externalId는 토큰의 source 안에서 유일하며 다른 내용으로 재사용하면 409다. 감사 로그에는 actor=토큰 이름과 바뀐 필드명만 기록한다. 봇 DELETE 경로는 없다.
+
+다이어리는 날짜마다 여러 UI 항목을 저장할 수 있다. 봇 PUT/PATCH는 토큰별 날짜 항목 하나를 다루므로 같은 날의 UI나 다른 봇 항목을 덮어쓰지 않는다. 모든 라우트는 동일한 SQLAlchemy 테이블을 사용하므로 봇 수정은 UI 상태에도 반영된다.
+
+기타 탭의 운용 중인 봇 키 목록은 GET /api/bot-tokens를 사용한다. 이 UI 읽기 경로는 이름, scope, 발급/사용/만료/폐기 시각과 폐기 상태만 반환하며 토큰 원문, hash, prefix, ID는 반환하지 않는다.
 
 ## 공식 근거
 
