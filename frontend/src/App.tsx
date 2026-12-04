@@ -18,6 +18,29 @@ import { TAG_COLOR_TOKENS, type DiaryEntry, type HealthPhoto, type HealthRecord,
 
 type View = PlannerState["prefs"]["view"];
 type PlannerFontFamily = NonNullable<PlannerState["prefs"]["fontFamily"]>;
+type BotTokenMetadata = {
+  name: string;
+  scopes: string[];
+  created_at: number;
+  last_used_at: number | null;
+  expires_at: number | null;
+  revoked: boolean;
+  revoked_at: number | null;
+};
+
+function formatBotTokenDate(value: number): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(value));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
+  return part("year") + "-" + part("month") + "-" + part("day") + " " + part("hour") + ":" + part("minute");
+}
 
 const FONT_FAMILY_OPTIONS: { value: PlannerFontFamily; label: string }[] = [
   { value: "noto-sans-kr", label: "Noto Sans KR" },
@@ -653,6 +676,21 @@ function SettingsDialog({
   const [activeTab, setActiveTab] = useState<"theme" | "tags" | "other">("theme");
   const [baselineInput, setBaselineInput] = useState(String(data.prefs.kcalBaseline ?? 2200));
   const [baselineError, setBaselineError] = useState("");
+  const [botTokens, setBotTokens] = useState<BotTokenMetadata[]>([]);
+  const [botTokenListState, setBotTokenListState] = useState<"loading" | "loaded" | "failed">("loading");
+  useEffect(() => {
+    let active = true;
+    void requestJson<BotTokenMetadata[]>("/api/bot-tokens")
+      .then((records) => {
+        if (!active) return;
+        setBotTokens(records);
+        setBotTokenListState("loaded");
+      })
+      .catch(() => {
+        if (active) setBotTokenListState("failed");
+      });
+    return () => { active = false; };
+  }, []);
   const hidePetals = data.prefs.theme === "raze";
   const presetId = data.prefs.razePreset ?? "neon-city";
   const palette = resolveRazePalette(presetId, data.prefs.razeColors);
@@ -772,6 +810,36 @@ function SettingsDialog({
               <Button label="기준 저장" type="submit" variant="secondary" />
               {baselineError && <p className="settings-baseline-error" role="alert">{baselineError}</p>}
             </form>
+            <section className="settings-section bot-token-section" aria-label="운용 중인 봇 키">
+              <h3>운용 중인 봇 키</h3>
+              {botTokenListState === "loading" && <p className="bot-token-message">불러오는 중…</p>}
+              {botTokenListState === "failed" && <p className="bot-token-message" role="alert">봇 키 목록을 불러오지 못했어요.</p>}
+              {botTokenListState === "loaded" && botTokens.length === 0 && <p className="bot-token-message">발급된 봇 키가 없어요</p>}
+              {botTokenListState === "loaded" && botTokens.length > 0 && <table className="bot-token-table" aria-label="운용 중인 봇 키 목록">
+                <thead>
+                  <tr>
+                    <th scope="col">이름</th>
+                    <th scope="col">권한</th>
+                    <th scope="col">발급일</th>
+                    <th scope="col">마지막 사용</th>
+                    <th scope="col">만료</th>
+                    <th scope="col">상태</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {botTokens.map((token) => (
+                    <tr key={token.name}>
+                      <td data-label="이름">{token.name}</td>
+                      <td data-label="권한">{token.scopes.length ? token.scopes.join(", ") : "-"}</td>
+                      <td data-label="발급일"><time dateTime={new Date(token.created_at).toISOString()}>{formatBotTokenDate(token.created_at)}</time></td>
+                      <td data-label="마지막 사용">{token.last_used_at === null ? "-" : <time dateTime={new Date(token.last_used_at).toISOString()}>{formatBotTokenDate(token.last_used_at)}</time>}</td>
+                      <td data-label="만료">{token.expires_at === null ? "없음" : <time dateTime={new Date(token.expires_at).toISOString()}>{formatBotTokenDate(token.expires_at)}</time>}</td>
+                      <td data-label="상태"><strong className={token.revoked ? "bot-token-revoked" : "bot-token-active"}>{token.revoked ? "폐기됨" : "사용 중"}</strong></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>}
+            </section>
           </section>}
         </section>
       </section>

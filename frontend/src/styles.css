@@ -951,6 +951,19 @@ html[data-planner-theme="raze"] .calendar-cell.is-selected { border-color: var(-
 .settings-dialog-body { display: grid; flex: 1 1 auto; min-height: 0; align-content: start; gap: 1.25rem; overflow-y: auto; overscroll-behavior: contain; }
 .settings-section { display: grid; min-width: 0; gap: 0.65rem; }
 .settings-section h3 { margin: 0; font-size: 0.95rem; }
+.bot-token-table { width: 100%; table-layout: fixed; border-collapse: collapse; color: var(--color-text-primary); font-size: 0.68rem; }
+.bot-token-table th,
+.bot-token-table td { padding: 0.4rem 0.24rem; border-bottom: 1px solid var(--color-border); overflow-wrap: anywhere; text-align: left; vertical-align: top; }
+.bot-token-table th { color: var(--color-text-secondary); font-weight: 700; }
+.bot-token-table th:nth-child(1) { width: 14%; }
+.bot-token-table th:nth-child(2) { width: 22%; }
+.bot-token-table th:nth-child(3),
+.bot-token-table th:nth-child(4) { width: 18%; }
+.bot-token-table th:nth-child(5) { width: 11%; }
+.bot-token-table th:nth-child(6) { width: 17%; }
+.bot-token-active { color: var(--color-accent); }
+.bot-token-revoked { color: var(--color-text-secondary); }
+.bot-token-message { margin: 0; color: var(--color-text-secondary); font-size: 0.82rem; }
 .settings-theme-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .settings-petal-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .settings-petal-row p { margin: 0; color: var(--color-text-secondary); font-size: 0.8rem; }
@@ -1226,6 +1239,16 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
   .tag-edit-form { grid-template-columns: minmax(0, 1fr); }
   .tag-edit-form .tag-form-field:nth-child(3),
   .tag-form-actions { grid-column: 1; }
+}
+
+@media (max-width: 40rem) {
+  .bot-token-table { display: block; }
+  .bot-token-table thead { display: none; }
+  .bot-token-table tbody { display: grid; gap: 0.55rem; }
+  .bot-token-table tbody tr { display: grid; padding: 0.4rem 0.6rem; border: 1px solid var(--color-border); border-radius: var(--radius-container); background: var(--color-background-surface); }
+  .bot-token-table tbody td { display: flex; align-items: start; justify-content: space-between; gap: 0.65rem; padding: 0.28rem 0; border-bottom: 1px solid var(--color-border); text-align: right; }
+  .bot-token-table tbody td:last-child { border-bottom: 0; }
+  .bot-token-table tbody td::before { flex: 0 0 6.3rem; color: var(--color-text-secondary); content: attr(data-label); font-weight: 700; text-align: left; }
 }
 
 @media (max-width: 640px) {
