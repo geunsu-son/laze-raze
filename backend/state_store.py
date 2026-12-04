@@ -218,6 +218,7 @@ def load_state(session: Session) -> dict[str, Any]:
             **({"source": row.source} if row.source != "ui" else {}),
             **({"externalId": row.external_id} if row.external_id else {}),
             **(row.source_metadata or {}),
+            "kind": row.kind,
         }
         if row.completed_at is None:
             item.pop("completedAt")
@@ -407,6 +408,7 @@ def import_planner_state(session: Session, state: dict[str, Any]) -> None:
         todo = db.Todo(
             id=row["id"],
             title=row["title"],
+            kind=row.get("kind", "schedule" if row.get("notionKind") == "일정" else "task"),
             date=to_date(row.get("date"), nullable=True),
             start_time=to_time(row.get("startTime")),
             duration_min=row.get("durationMin"),
@@ -417,7 +419,7 @@ def import_planner_state(session: Session, state: dict[str, Any]) -> None:
             primary_tag_id=primary_tag_id,
             source=_source(row),
             external_id=_external_id(row),
-            source_metadata=_extras(row, {"id", "title", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
+            source_metadata=_extras(row, {"id", "title", "kind", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
             position=position,
             created_at=to_epoch_ms(row.get("createdAt")),
             updated_at=to_epoch_ms(row.get("updatedAt", row.get("createdAt"))),
@@ -568,6 +570,7 @@ def _todo_values(row: dict[str, Any], position: int) -> dict[str, Any]:
     return {
         "id": row["id"],
         "title": row["title"],
+        "kind": row.get("kind", "task"),
         "date": to_date(row.get("date"), nullable=True),
         "start_time": to_time(row.get("startTime")),
         "duration_min": row.get("durationMin"),
@@ -578,7 +581,7 @@ def _todo_values(row: dict[str, Any], position: int) -> dict[str, Any]:
         "primary_tag_id": row.get("primaryTagId"),
         "source": _source(row),
         "external_id": _external_id(row),
-        "source_metadata": _metadata(row, {"id", "title", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
+        "source_metadata": _metadata(row, {"id", "title", "kind", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
         "position": position,
     }
 

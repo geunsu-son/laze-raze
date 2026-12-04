@@ -41,12 +41,14 @@ class Todo(Base, Timestamped):
     __table_args__ = (
         CheckConstraint("duration_min IS NULL OR duration_min BETWEEN 1 AND 1440", name="ck_todos_duration_min"),
         CheckConstraint("start_time IS NOT NULL OR duration_min IS NULL", name="ck_todos_duration_requires_time"),
+        CheckConstraint("kind IN ('schedule', 'task')", name="ck_todos_kind"),
         Index("ix_todos_date_done_deleted", "date", "done", "deleted_at"),
         Index("ix_todos_updated_at", "updated_at"),
     )
 
     id: Mapped[str] = mapped_column(String(120), primary_key=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="task", server_default="task")
     date: Mapped[Any | None] = mapped_column(Date, nullable=True)
     start_time: Mapped[Any | None] = mapped_column(Time, nullable=True)
     duration_min: Mapped[int | None] = mapped_column(Integer, nullable=True)

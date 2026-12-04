@@ -284,6 +284,7 @@ def merge_notion_snapshot(state: dict[str, Any], snapshot: dict[str, Any]) -> di
         todo = {
             "id": _notion_id(url, "todo"),
             "title": title,
+            "kind": "schedule" if kind == "일정" else "task",
             "date": item_date,
             "startTime": start_time,
             "durationMin": duration,
