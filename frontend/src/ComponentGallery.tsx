@@ -80,7 +80,7 @@ export function ComponentGallery() {
   const [tokenVisible, setTokenVisible] = useState(true);
   const [routineChecked, setRoutineChecked] = useState(false);
   const timedRowTag: Tag = { id: "gallery-work-tag", name: "업무", memo: "", color: "slate", archived: false, order: 0, createdAt: "", updatedAt: "" };
-  const timedRowDemo: Todo = { id: "gallery-time-row", title: "Laze/Raze 시안 리뷰", date: "2026-11-30", startTime: "15:00", durationMin: 60, tagIds: [timedRowTag.id], primaryTagId: timedRowTag.id, important: false, memo: "", done: routineChecked, createdAt: "", updatedAt: "" };
+  const timedRowDemo: Todo = { id: "gallery-time-row", title: "Laze/Raze 시안 리뷰", kind: "task", date: "2026-11-30", startTime: "15:00", durationMin: 60, tagIds: [timedRowTag.id], primaryTagId: timedRowTag.id, important: false, memo: "", done: routineChecked, createdAt: "", updatedAt: "" };
 
   const demoItems: Array<{ name: string; category: Exclude<GalleryCategory, "전체">; description: string; demo: ReactNode }> = [
     { name: "Button", category: "액션/버튼", description: "주요 동작, 보조 동작, 크기별 버튼", demo: <Stack direction="horizontal" gap={2}><Button label={`저장 ${pressCount}`} variant="primary" onClick={() => setPressCount(pressCount + 1)} /><Button label="보조" variant="secondary" /><Button label="위험 동작" variant="destructive" /></Stack> },

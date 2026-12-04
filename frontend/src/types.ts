@@ -16,6 +16,7 @@ export interface Tag {
 export interface Todo {
   id: string;
   title: string;
+  kind: "schedule" | "task";
   date?: string | null;
   startTime?: string | null;
   durationMin?: number | null;

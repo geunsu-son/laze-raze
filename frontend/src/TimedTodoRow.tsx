@@ -105,6 +105,7 @@ export function TimedTodoRow({
     `is-${density}`,
     `is-${variant}`,
     todo.done ? "is-done" : "",
+    todo.kind === "schedule" && !todo.startTime ? "is-untimed-schedule" : "",
     className,
   ].filter(Boolean).join(" ");
   const memo = todo.memo.trim();
@@ -117,7 +118,7 @@ export function TimedTodoRow({
     <section className="timed-todo-main">
       <section className="timed-todo-copy">
         {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
-        <strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>
+        <strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.kind === "schedule" && <small className="todo-kind-badge">일정</small>}{todo.title}</strong>
       </section>
       {primaryTag && <TagChip tag={primaryTag} className="timed-todo-tag" />}
       {showDate && todo.date && <time className="timed-todo-date" dateTime={todo.date}>{todo.date}</time>}

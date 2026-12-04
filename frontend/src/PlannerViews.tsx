@@ -43,6 +43,13 @@ function PlannerDateField({ value, onChange }: { value: string; onChange: (value
   return <label className="planner-date-field"><span>날짜</span><input className="planner-date-control" type="date" value={value} onChange={(event) => onChange(event.currentTarget.value)} /></label>;
 }
 
+function TodoKindToggle({ value, onChange }: { value: Todo["kind"]; onChange: (kind: Todo["kind"]) => void }) {
+  return <fieldset className="todo-kind-field"><legend>종류</legend><section role="group" aria-label="일정 또는 할일">
+    <button type="button" className={value === "schedule" ? "is-selected" : ""} aria-pressed={value === "schedule"} onClick={() => onChange("schedule")}>일정</button>
+    <button type="button" className={value === "task" ? "is-selected" : ""} aria-pressed={value === "task"} onClick={() => onChange("task")}>할일</button>
+  </section></fieldset>;
+}
+
 function sortTodos(todos: Todo[]) {
   return todos.slice().sort((a, b) => {
     const aTimed = Boolean(a.startTime);
@@ -136,6 +143,7 @@ function TodoTagPicker({ tags, tagIds, primaryTagId, onChange }: { tags: Tag[]; 
 
 function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tags: Tag[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void; onDelete?: () => void }) {
   const [title, setTitle] = useState(todo.title);
+  const [kind, setKind] = useState(todo.kind);
   const [tagIds, setTagIds] = useState(todo.tagIds);
   const [primaryTagId, setPrimaryTagId] = useState(todo.primaryTagId);
   const [important, setImportant] = useState(todo.important);
@@ -148,6 +156,7 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tag
   const save = (releaseTime = false) => {
     onSave({
       title: title.trim() || todo.title,
+      kind,
       tagIds,
       primaryTagId,
       important,
@@ -164,6 +173,7 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tag
       <header className="dialog-heading"><h2>할일 수정</h2><Button label="닫기" variant="ghost" onClick={onClose} /></header>
       <form className="editor-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
         <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} /><CheckboxInput label="중요" value={important} onChange={setImportant} /></section>
+        <TodoKindToggle value={kind} onChange={setKind} />
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} />
         <PlannerDateField value={date} onChange={setDate} />
         <label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={startTime} onChange={(event) => setStartTime(event.currentTarget.value)} /></label>
@@ -185,6 +195,7 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tag
 
 function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, onClose }: { date: string; startTime?: string; durationMin?: number; actions: Actions; tags: Tag[]; onClose: () => void }) {
   const [title, setTitle] = useState("");
+  const [kind, setKind] = useState<Todo["kind"]>("task");
   const [tagIds, setTagIds] = useState<string[]>([]);
   const [primaryTagId, setPrimaryTagId] = useState<string | null>(null);
   const [important, setImportant] = useState(false);
@@ -202,11 +213,12 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, o
         const cleanTitle = title.trim();
         if (!cleanTitle || busy) return;
         setBusy(true);
-        const added = await actions.addTodo({ title: cleanTitle, important, date: todoDate || null, tagIds, primaryTagId, startTime: time || null, durationMin: time ? duration : null, memo });
+        const added = await actions.addTodo({ title: cleanTitle, kind, important, date: todoDate || null, tagIds, primaryTagId, startTime: time || null, durationMin: time ? duration : null, memo });
         setBusy(false);
         if (added) onClose();
       }}>
         <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} placeholder="할 일을 입력하세요" /><CheckboxInput label="중요" value={important} onChange={setImportant} /></section>
+        <TodoKindToggle value={kind} onChange={setKind} />
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} />
         <PlannerDateField value={todoDate} onChange={setTodoDate} />
         <label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={time} onChange={(event) => setTime(event.currentTarget.value)} /></label>
@@ -900,7 +912,7 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
             const memo = todo.memo.trim();
             const memoTooltipId = memo ? `calendar-todo-memo-${todo.id}` : undefined;
             return <small className="calendar-item" key={todo.id} aria-describedby={memoTooltipId}>
-              <span className="calendar-item-label">{todo.startTime ? timeRange(todo) + " " : ""}{todo.important && <TodoImportantIcon />}{todo.title}</span>
+              <span className="calendar-item-label">{todo.startTime ? timeRange(todo) + " " : ""}{todo.important && <TodoImportantIcon />}{todo.kind === "schedule" && <small className="todo-kind-badge">일정</small>}{todo.title}</span>
               {memo && <i id={memoTooltipId} className="calendar-item-tooltip" role="tooltip">{memoPreview(memo)}</i>}
             </small>;
           })}

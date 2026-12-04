@@ -11,6 +11,7 @@ import { formatDate, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, to
 import { ComponentGallery } from "./ComponentGallery";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { DailyView, HealthView, MonthlyView, WeeklyView } from "./PlannerViews";
+import { TrashView, type TrashItemType } from "./TrashView";
 import { RAZE_PRESETS, resolveRazePalette, type RazeColorOverrides } from "./razePalettes";
 import { TagChip } from "./TagChip";
 import { TAG_COLOR_PALETTES } from "./tagPalettes";
@@ -220,7 +221,7 @@ export function usePlanner() {
     } : previous);
   });
 
-  const addTodo = async (fields: Pick<Todo, "title" | "important"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
+  const addTodo = async (fields: Pick<Todo, "title" | "important"> & Partial<Pick<Todo, "kind" | "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
     const created = await queuedRequest<Todo>("/api/todos", { method: "POST", body: JSON.stringify(fields) }).catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "할 일을 추가하지 못했습니다.");
       setSaveStatus("저장 실패");
@@ -378,6 +379,12 @@ export function usePlanner() {
     setData((previous) => previous ? { ...previous, [collection]: previous[collection].filter((item) => item.id !== id) } as PlannerState : previous);
   });
 
+  const restoreTrashItem = async (type: TrashItemType, id: string) => {
+    const restored = await runRequest<{ ok: boolean }>(`/api/trash/${type}/${encodeURIComponent(id)}/restore`, "POST", {});
+    if (restored) await reload();
+    return restored;
+  };
+
   const uploadHealthPhoto = async (file: File): Promise<HealthPhoto | null> => {
     const form = new FormData();
     form.append("file", file);
@@ -438,6 +445,7 @@ export function usePlanner() {
     addInBody: (fields: Partial<InBody>) => saveHealthRecord<InBody>("inbody", null, "POST", fields),
     patchInBody: (id: string, fields: Partial<InBody>) => saveHealthRecord<InBody>("inbody", id, "PATCH", fields),
     deleteInBody: (id: string) => removeHealthRecord("inbody", id),
+    restoreTrashItem,
     uploadHealthPhoto,
     reset,
   };
@@ -449,14 +457,20 @@ function Header({
   onPrefs,
   onReset,
   onOpenSettings,
+  onOpenTrash,
+  onCloseTrash,
   settingsOpen,
+  trashOpen,
 }: {
   data: PlannerState;
   resetEnabled: boolean;
   onPrefs: (values: Partial<PlannerState["prefs"]>) => void;
   onReset: () => void;
   onOpenSettings: () => void;
+  onOpenTrash: () => void;
+  onCloseTrash: () => void;
   settingsOpen: boolean;
+  trashOpen: boolean;
 }) {
   const date = data.prefs.date;
   const view = data.prefs.view;
@@ -489,7 +503,7 @@ function Header({
     <header className="topbar">
       <section className="topbar-inner">
         <div className="topbar-primary">
-          <a className="brand" href="#" onClick={(event) => { event.preventDefault(); onPrefs({ view: "daily" }); }}>Laze/Raze</a>
+          <a className="brand" href="#" onClick={(event) => { event.preventDefault(); onCloseTrash(); onPrefs({ view: "daily" }); }}>Laze/Raze</a>
           <nav className="date-navigation" aria-label="기간 탐색">
             <Button label="‹" aria-label={previousLabel} variant="ghost" size="sm" onClick={() => prevNext(-1)} />
             <label className="date-label-picker"><span className="date-label date-label-full">{periodLabel}</span><span className="date-label date-label-compact">{compactPeriodLabel}</span><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
@@ -500,7 +514,7 @@ function Header({
         <div className="desktop-view-tabs">
           <TabList
             value={data.prefs.view}
-            onChange={(view) => onPrefs({ view: view as View })}
+            onChange={(view) => { onCloseTrash(); onPrefs({ view: view as View }); }}
             size="sm"
           >
             <Tab value="daily" label="일간" />
@@ -514,11 +528,12 @@ function Header({
           {([ ["daily", "☀", "일간"], ["weekly", "▦", "주간"], ["monthly", "◫", "월간"], ["health", "♥", "건강"] ] as const).map(([view, icon, label]) => {
             const isSelected = data.prefs.view === view;
             return (
-              <button type="button" key={view} className={isSelected ? "is-selected" : ""} aria-pressed={isSelected} onClick={() => onPrefs({ view })}>
+              <button type="button" key={view} className={!trashOpen && isSelected ? "is-selected" : ""} aria-pressed={!trashOpen && isSelected} onClick={() => { onCloseTrash(); onPrefs({ view }); }}>
                 <small aria-hidden="true">{icon}</small>{label}
               </button>
             );
           })}
+          <button type="button" className={trashOpen ? "is-selected" : ""} aria-pressed={trashOpen} onClick={onOpenTrash}><small aria-hidden="true">▤</small>휴지통</button>
           <button type="button" className={settingsOpen ? "is-selected" : ""} aria-label="설정" aria-haspopup="dialog" aria-expanded={settingsOpen} aria-pressed={settingsOpen} onClick={onOpenSettings}><small aria-hidden="true">⚙</small>설정</button>
         </nav>
         <section className="header-metrics" aria-label="오늘 요약">
@@ -531,6 +546,7 @@ function Header({
           variant="secondary"
           onClick={() => onPrefs({ theme: data.prefs.theme === "laze" ? "raze" : "laze" })}
         />
+        <Button label="휴지통" className={`header-trash-button${trashOpen ? " is-selected" : ""}`} size="sm" variant={trashOpen ? "primary" : "secondary"} aria-pressed={trashOpen} onClick={onOpenTrash} />
         <Button label="설정" className="header-settings-button" size="sm" variant="secondary" onClick={onOpenSettings} />
         <section
           className={hidePetals ? "petal-toggle-slot is-hidden" : "petal-toggle-slot"}
@@ -858,6 +874,7 @@ function Petals() {
 export default function App() {
   const planner = usePlanner();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
   const data = planner.data;
   const themeMode = data?.prefs.theme === "raze" ? "dark" : "light";
 
@@ -882,13 +899,13 @@ export default function App() {
   return (
     <Theme theme={neutralTheme} mode={themeMode}>
       <>
-        <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} settingsOpen={settingsOpen} />
+        <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} onOpenTrash={() => setTrashOpen((open) => !open)} onCloseTrash={() => setTrashOpen(false)} settingsOpen={settingsOpen} trashOpen={trashOpen} />
         {settingsOpen && <SettingsDialog data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} tagActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} />}
         {data.prefs.theme === "laze" && data.prefs.petals !== false && <Petals />}
         <main className="app-shell">
           {planner.error && <section className="api-error"><Banner status="error" title="저장하지 못했습니다" description={planner.error} /></section>}
           <p className="visually-hidden" aria-live="polite">현재 시각 {nowKst()} · {monthLabel(data.prefs.date)}</p>
-          {views[data.prefs.view]}
+          {trashOpen ? <TrashView onRestore={planner.restoreTrashItem} /> : views[data.prefs.view]}
         </main>
       </>
     </Theme>
