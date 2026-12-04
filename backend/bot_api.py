@@ -33,6 +33,7 @@ class StrictModel(BaseModel):
 
 class TodoCreate(StrictModel):
     title: str = Field(min_length=1, max_length=500)
+    kind: Literal["schedule", "task"] = "task"
     date: Date | None = None
     start_time: Time | None = None
     duration_min: int | None = Field(default=None, ge=1, le=1440)
@@ -61,6 +62,7 @@ class TodoCreate(StrictModel):
 
 class TodoPatch(StrictModel):
     title: str | None = Field(default=None, min_length=1, max_length=500)
+    kind: Literal["schedule", "task"] | None = None
     date: Date | None = None
     start_time: Time | None = None
     duration_min: int | None = Field(default=None, ge=1, le=1440)
@@ -322,9 +324,10 @@ def _audit(session: Session, principal: BotPrincipal, request: Request, action: 
 
 
 def _todo(row: db.Todo) -> dict[str, Any]:
-    return {
+    item = {
         "id": row.id,
         "title": row.title,
+        "kind": row.kind,
         "date": store.from_date(row.date),
         "startTime": store.from_time(row.start_time),
         "durationMin": row.duration_min,
@@ -340,11 +343,16 @@ def _todo(row: db.Todo) -> dict[str, Any]:
         "updatedAt": store.from_epoch_ms(row.updated_at),
         "version": row.version,
     }
+    if row.deleted_at is not None:
+        item["deletedAt"] = store.from_epoch_ms(row.deleted_at)
+    return item
 
 
 def _health(row: Any, kind: str) -> dict[str, Any]:
     item = store._health_dict(row, kind)
     item.pop("photos", None)
+    if row.deleted_at is not None:
+        item["deletedAt"] = store.from_epoch_ms(row.deleted_at)
     return item
 
 
@@ -406,7 +414,7 @@ def _diary_id(principal: BotPrincipal, item_date: Date) -> str:
 
 
 def _diary_value(row: db.Diary) -> dict[str, Any]:
-    return {
+    item = {
         "id": row.id,
         "date": row.date.isoformat(),
         "content": row.text,
@@ -415,6 +423,9 @@ def _diary_value(row: db.Diary) -> dict[str, Any]:
         "version": row.version,
         "etag": _etag(row.id, row.version),
     }
+    if row.deleted_at is not None:
+        item["deletedAt"] = store.from_epoch_ms(row.deleted_at)
+    return item
 
 
 def _check_date_range(date_from: Date | None, to: Date | None, max_days: int | None = None) -> None:
@@ -488,6 +499,7 @@ def _todo_values(model: TodoCreate, principal: BotPrincipal, session: Session) -
         raise HTTPException(status_code=422, detail={"code": "DURATION_REQUIRES_TIME", "message": "durationMin을 지정하려면 startTime이 필요합니다."})
     return {
         "title": values["title"], "date": values["date"], "startTime": values["startTime"],
+        "kind": values["kind"],
         "durationMin": values["durationMin"], "important": values["important"], "memo": values["memo"],
         "done": values["done"], "tagIds": tag_ids, "primaryTagId": primary, "externalId": values["externalId"],
     }
@@ -497,14 +509,14 @@ def _create_todo(session: Session, principal: BotPrincipal, request: Request, va
     duplicate = session.scalar(select(db.Todo).where(db.Todo.source == principal.name, db.Todo.external_id == values["externalId"])) if values["externalId"] else None
     if duplicate:
         previous = _todo(duplicate)
-        fields = ("title", "date", "startTime", "durationMin", "important", "memo", "done", "tagIds", "primaryTagId")
+        fields = ("title", "kind", "date", "startTime", "durationMin", "important", "memo", "done", "tagIds", "primaryTagId")
         if any(previous.get(key) != _api_value(values.get(key)) for key in fields):
             raise HTTPException(status_code=409, detail={"code": "EXTERNAL_ID_CONFLICT", "message": "같은 externalId의 내용이 다릅니다. 기존 id로 PATCH하세요."})
         return previous, 200, _etag(duplicate.id, duplicate.version)
     now = db.utc_now_ms()
     row = db.Todo(
         id="todo_" + uuid.uuid4().hex,
-        title=values["title"], date=values["date"], start_time=values["startTime"], duration_min=values["durationMin"],
+        title=values["title"], kind=values["kind"], date=values["date"], start_time=values["startTime"], duration_min=values["durationMin"],
         done=values["done"], completed_at=now if values["done"] else None, important=values["important"], memo=values["memo"],
         primary_tag_id=values["primaryTagId"], source=principal.name, external_id=values["externalId"], source_metadata={},
         position=int(session.scalar(select(db.Todo.position).order_by(db.Todo.position.desc()).limit(1)) or -1) + 1,
@@ -521,7 +533,7 @@ def _create_todo(session: Session, principal: BotPrincipal, request: Request, va
 
 def _apply_todo_patch(session: Session, row: db.Todo, payload: TodoPatch, principal: BotPrincipal, request: Request) -> dict[str, Any]:
     values = payload.model_dump(by_alias=True, exclude_unset=True)
-    invalid_nulls = {"title", "important", "done", "memo", "tagIds"}
+    invalid_nulls = {"title", "kind", "important", "done", "memo", "tagIds"}
     if any(key in values and values[key] is None for key in invalid_nulls):
         raise HTTPException(status_code=422, detail={"code": "NULL_NOT_ALLOWED", "message": "이 필드는 null이 될 수 없습니다."})
     before = _todo(row)
@@ -550,6 +562,8 @@ def _apply_todo_patch(session: Session, row: db.Todo, payload: TodoPatch, princi
         return before
     if "title" in values:
         row.title = values["title"]
+    if "kind" in values:
+        row.kind = values["kind"]
     if "date" in values:
         row.date = values["date"]
     if "startTime" in values:
@@ -668,17 +682,49 @@ def _health_patch(session: Session, kind: str, item_id: str, payload: BaseModel,
     return _health(row, serializer_kind), _etag(row.id, row.version)
 
 
+def _change_trash(
+    session: Session,
+    model: Any,
+    item_id: str,
+    entity_type: str,
+    restore: bool,
+    serialize: Callable[[Any], dict[str, Any]],
+    principal: BotPrincipal,
+    request: Request,
+    if_match: str | None,
+) -> tuple[dict[str, Any], int, str | None]:
+    row = session.get(model, item_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "기록을 찾을 수 없습니다."})
+    _require_match(if_match, row.id, row.version)
+    if restore and row.deleted_at is not None:
+        row.deleted_at = None
+    elif not restore and row.deleted_at is None:
+        row.deleted_at = db.utc_now_ms()
+    else:
+        return serialize(row), 200, _etag(row.id, row.version)
+    before = row.version
+    row.version += 1
+    row.updated_at = max(db.utc_now_ms(), row.updated_at + 1)
+    session.flush()
+    _audit(session, principal, request, "restore" if restore else "delete", entity_type, row.id, before, row.version, ["deletedAt"])
+    return serialize(row), 200, _etag(row.id, row.version)
+
+
 @router.get("/todos", summary="기간별 할 일 조회")
 def list_todos(
     principal: BotPrincipal = Depends(require_bot),
     date_from: Date | None = Query(default=None, alias="from"),
     to: Date | None = None,
     done: bool | None = None,
+    include_deleted: bool = Query(default=False, alias="includeDeleted"),
 ) -> list[dict[str, Any]]:
     _scope(principal, "read:todos")
     if date_from and to and date_from > to:
         raise HTTPException(status_code=422, detail={"code": "INVALID_RANGE", "message": "from은 to보다 늦을 수 없습니다."})
-    stmt = select(db.Todo).where(db.Todo.deleted_at.is_(None))
+    stmt = select(db.Todo)
+    if not include_deleted:
+        stmt = stmt.where(db.Todo.deleted_at.is_(None))
     if date_from:
         stmt = stmt.where(db.Todo.date >= date_from)
     if to:
@@ -691,11 +737,11 @@ def list_todos(
 
 
 @router.get("/todos/{item_id}", summary="할 일 한 건 조회")
-def get_todo(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot)) -> dict[str, Any]:
+def get_todo(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot), include_deleted: bool = Query(default=False, alias="includeDeleted")) -> dict[str, Any]:
     _scope(principal, "read:todos")
     with db.SessionLocal() as session:
         row = session.get(db.Todo, item_id)
-        if row is None or row.deleted_at is not None:
+        if row is None or (row.deleted_at is not None and not include_deleted):
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "할 일을 찾을 수 없습니다."})
         response.headers["ETag"] = _etag(row.id, row.version)
         return _todo(row)
@@ -745,6 +791,18 @@ def patch_todo(
     return result
 
 
+@router.delete("/todos/{item_id}", summary="할 일을 휴지통으로 이동")
+def delete_todo(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:todos")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Todo, item_id, "todo", False, _todo, principal, request, if_match), idempotency_key)
+
+
+@router.post("/todos/{item_id}/restore", summary="휴지통의 할 일 복원")
+def restore_todo(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:todos")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Todo, item_id, "todo", True, _todo, principal, request, if_match), idempotency_key)
+
+
 @router.post("/todos/{item_id}/complete", summary="할 일 완료 처리")
 def complete_todo(
     item_id: str,
@@ -779,10 +837,13 @@ def list_meals(
     item_date: Date | None = Query(default=None, alias="date"),
     date_from: Date | None = Query(default=None, alias="from"),
     to: Date | None = None,
+    include_deleted: bool = Query(default=False, alias="includeDeleted"),
 ) -> list[dict[str, Any]]:
     _scope(principal, "read:health")
     model = db.Meal
-    stmt = select(model).where(model.deleted_at.is_(None))
+    stmt = select(model)
+    if not include_deleted:
+        stmt = stmt.where(model.deleted_at.is_(None))
     if item_date:
         stmt = stmt.where(model.date == item_date)
     if date_from:
@@ -794,11 +855,11 @@ def list_meals(
 
 
 @router.get("/meals/{item_id}", summary="식사 기록 한 건 조회")
-def get_meal(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot)) -> dict[str, Any]:
+def get_meal(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot), include_deleted: bool = Query(default=False, alias="includeDeleted")) -> dict[str, Any]:
     _scope(principal, "read:health")
     with db.SessionLocal() as session:
         row = session.get(db.Meal, item_id)
-        if row is None or row.deleted_at is not None:
+        if row is None or (row.deleted_at is not None and not include_deleted):
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "식사 기록을 찾을 수 없습니다."})
         response.headers["ETag"] = _etag(row.id, row.version)
         return _health(row, "meal")
@@ -835,16 +896,31 @@ def patch_meal(
     return result
 
 
+@router.delete("/meals/{item_id}", summary="식사 기록을 휴지통으로 이동")
+def delete_meal(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:meals")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Meal, item_id, "meal", False, lambda row: _health(row, "meal"), principal, request, if_match), idempotency_key)
+
+
+@router.post("/meals/{item_id}/restore", summary="휴지통의 식사 기록 복원")
+def restore_meal(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:meals")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Meal, item_id, "meal", True, lambda row: _health(row, "meal"), principal, request, if_match), idempotency_key)
+
+
 @router.get("/workouts", summary="운동 기록 조회")
 def list_workouts(
     principal: BotPrincipal = Depends(require_bot),
     item_date: Date | None = Query(default=None, alias="date"),
     date_from: Date | None = Query(default=None, alias="from"),
     to: Date | None = None,
+    include_deleted: bool = Query(default=False, alias="includeDeleted"),
 ) -> list[dict[str, Any]]:
     _scope(principal, "read:health")
     model = db.Workout
-    stmt = select(model).where(model.deleted_at.is_(None))
+    stmt = select(model)
+    if not include_deleted:
+        stmt = stmt.where(model.deleted_at.is_(None))
     if item_date:
         stmt = stmt.where(model.date == item_date)
     if date_from:
@@ -856,11 +932,11 @@ def list_workouts(
 
 
 @router.get("/workouts/{item_id}", summary="운동 기록 한 건 조회")
-def get_workout(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot)) -> dict[str, Any]:
+def get_workout(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot), include_deleted: bool = Query(default=False, alias="includeDeleted")) -> dict[str, Any]:
     _scope(principal, "read:health")
     with db.SessionLocal() as session:
         row = session.get(db.Workout, item_id)
-        if row is None or row.deleted_at is not None:
+        if row is None or (row.deleted_at is not None and not include_deleted):
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "운동 기록을 찾을 수 없습니다."})
         response.headers["ETag"] = _etag(row.id, row.version)
         return _health(row, "workout")
@@ -895,6 +971,18 @@ def patch_workout(
         session.commit()
     response.headers["ETag"] = etag
     return result
+
+
+@router.delete("/workouts/{item_id}", summary="운동 기록을 휴지통으로 이동")
+def delete_workout(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:workouts")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Workout, item_id, "workout", False, lambda row: _health(row, "workout"), principal, request, if_match), idempotency_key)
+
+
+@router.post("/workouts/{item_id}/restore", summary="휴지통의 운동 기록 복원")
+def restore_workout(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:workouts")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Workout, item_id, "workout", True, lambda row: _health(row, "workout"), principal, request, if_match), idempotency_key)
 
 
 @router.get("/routines", summary="활성 루틴 조회")
@@ -997,10 +1085,13 @@ def list_inbody(
     principal: BotPrincipal = Depends(require_bot),
     date_from: Date | None = Query(default=None, alias="from"),
     to: Date | None = None,
+    include_deleted: bool = Query(default=False, alias="includeDeleted"),
 ) -> list[dict[str, Any]]:
     _scope(principal, "read:inbody")
     _check_date_range(date_from, to)
-    stmt = select(db.InBody).where(db.InBody.deleted_at.is_(None))
+    stmt = select(db.InBody)
+    if not include_deleted:
+        stmt = stmt.where(db.InBody.deleted_at.is_(None))
     if date_from:
         stmt = stmt.where(db.InBody.date >= date_from)
     if to:
@@ -1010,11 +1101,11 @@ def list_inbody(
 
 
 @router.get("/inbody/{item_id}", summary="인바디 기록 한 건 조회")
-def get_inbody(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot)) -> dict[str, Any]:
+def get_inbody(item_id: str, response: Response, principal: BotPrincipal = Depends(require_bot), include_deleted: bool = Query(default=False, alias="includeDeleted")) -> dict[str, Any]:
     _scope(principal, "read:inbody")
     with db.SessionLocal() as session:
         row = session.get(db.InBody, item_id)
-        if row is None or row.deleted_at is not None:
+        if row is None or (row.deleted_at is not None and not include_deleted):
             raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "InBody record not found"})
         response.headers["ETag"] = _etag(row.id, row.version)
         return _health(row, "inbody")
@@ -1048,6 +1139,18 @@ def patch_inbody(
         result, etag = _health_patch(session, "inbody", item_id, payload, principal, request, if_match)
         return result, 200, etag
     return _write(request, response, principal, payload.model_dump(by_alias=True, exclude_unset=True), operation, idempotency_key)
+
+
+@router.delete("/inbody/{item_id}", summary="인바디 기록을 휴지통으로 이동")
+def delete_inbody(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:inbody")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.InBody, item_id, "inbody", False, lambda row: _health(row, "inbody"), principal, request, if_match), idempotency_key)
+
+
+@router.post("/inbody/{item_id}/restore", summary="휴지통의 인바디 기록 복원")
+def restore_inbody(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:inbody")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.InBody, item_id, "inbody", True, lambda row: _health(row, "inbody"), principal, request, if_match), idempotency_key)
 
 
 @router.get("/health-weeks", summary="주간 건강 요약 조회")
@@ -1202,10 +1305,13 @@ def list_diary(
     principal: BotPrincipal = Depends(require_bot),
     date_from: Date | None = Query(default=None, alias="from"),
     to: Date | None = None,
+    include_deleted: bool = Query(default=False, alias="includeDeleted"),
 ) -> list[dict[str, Any]]:
     _scope(principal, "read:diary")
     _check_date_range(date_from, to)
-    stmt = select(db.Diary).where(db.Diary.deleted_at.is_(None))
+    stmt = select(db.Diary)
+    if not include_deleted:
+        stmt = stmt.where(db.Diary.deleted_at.is_(None))
     if date_from:
         stmt = stmt.where(db.Diary.date >= date_from)
     if to:
@@ -1214,12 +1320,24 @@ def list_diary(
         return [_diary_value(row) for row in session.scalars(stmt.order_by(db.Diary.date, db.Diary.created_at, db.Diary.id))]
 
 
-@router.get("/diary/{item_date}", summary="하루 다이어리 조회")
-def get_diary(item_date: Date, principal: BotPrincipal = Depends(require_bot)) -> dict[str, Any]:
+@router.get("/diary/{item_date}", summary="하루 다이어리 또는 한 건 조회")
+def get_diary(item_date: str, principal: BotPrincipal = Depends(require_bot), include_deleted: bool = Query(default=False, alias="includeDeleted")) -> dict[str, Any]:
     _scope(principal, "read:diary")
+    try:
+        parsed_date = Date.fromisoformat(item_date)
+    except ValueError:
+        parsed_date = None
     with db.SessionLocal() as session:
-        rows = session.scalars(select(db.Diary).where(db.Diary.date == item_date, db.Diary.deleted_at.is_(None)).order_by(db.Diary.created_at, db.Diary.id))
-        return {"date": item_date.isoformat(), "entries": [_diary_value(row) for row in rows]}
+        if parsed_date is None:
+            row = session.get(db.Diary, item_date)
+            if row is None or (row.deleted_at is not None and not include_deleted):
+                raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "다이어리 기록을 찾을 수 없습니다."})
+            return _diary_value(row)
+        stmt = select(db.Diary).where(db.Diary.date == parsed_date)
+        if not include_deleted:
+            stmt = stmt.where(db.Diary.deleted_at.is_(None))
+        rows = session.scalars(stmt.order_by(db.Diary.created_at, db.Diary.id))
+        return {"date": parsed_date.isoformat(), "entries": [_diary_value(row) for row in rows]}
 
 
 @router.put("/diary/{item_date}", summary="하루 봇 다이어리 작성 또는 교체")
@@ -1297,6 +1415,18 @@ def patch_diary(
             _audit(session, principal, request, "update", "diary", row.id, before, row.version, ["content"])
         return _diary_value(row), 200, _etag(row.id, row.version)
     return _write(request, response, principal, payload.model_dump(by_alias=True, exclude_unset=True), operation, idempotency_key)
+
+
+@router.delete("/diary/{item_id}", summary="다이어리 기록을 휴지통으로 이동")
+def delete_diary(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:diary")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Diary, item_id, "diary", False, _diary_value, principal, request, if_match), idempotency_key)
+
+
+@router.post("/diary/{item_id}/restore", summary="휴지통의 다이어리 기록 복원")
+def restore_diary(item_id: str, request: Request, response: Response, principal: BotPrincipal = Depends(require_bot), if_match: str | None = Header(default=None, alias="If-Match"), idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")) -> dict[str, Any]:
+    _scope(principal, "write:diary")
+    return _write(request, response, principal, {}, lambda session: _change_trash(session, db.Diary, item_id, "diary", True, _diary_value, principal, request, if_match), idempotency_key)
 
 
 @router.get("/day", summary="날짜 요약")

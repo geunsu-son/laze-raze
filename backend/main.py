@@ -720,7 +720,7 @@ def tag_name_exists(name: str, tags: list[dict[str, Any]], except_id: str | None
 def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
-    allowed = {"title", "date", "important", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
+    allowed = {"title", "kind", "date", "important", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
     if "important" in payload and not isinstance(payload["important"], bool):
         raise HTTPException(status_code=422, detail="중요 여부는 true 또는 false여야 합니다.")
 
@@ -729,6 +729,8 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if item is None:
             raise HTTPException(status_code=404, detail="할 일을 찾을 수 없습니다.")
         changes = {key: value for key, value in payload.items() if key in allowed}
+        if "kind" in changes and changes["kind"] not in {"schedule", "task"}:
+            raise HTTPException(status_code=422, detail="kind은 schedule 또는 task여야 합니다.")
         if "important" not in changes and "priority" in changes:
             changes["important"] = normalize_important(legacy_priority=changes["priority"])
         changes.pop("priority", None)
@@ -804,6 +806,64 @@ def list_bot_tokens() -> list[dict[str, Any]]:
 @app.get("/api/state")
 def get_state() -> dict[str, Any]:
     return public_state(state_copy())
+
+
+@app.get("/api/trash")
+def get_trash() -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    models = (("todo", database.Todo), ("meal", database.Meal), ("workout", database.Workout), ("inbody", database.InBody), ("diary", database.Diary))
+    with database.SessionLocal() as session:
+        for kind, model in models:
+            for row in session.scalars(select(model).where(model.deleted_at.is_not(None))):
+                if kind == "todo":
+                    title, summary = row.title, "일정" if row.kind == "schedule" else ""
+                elif kind == "meal":
+                    title, summary = row.title, row.content or row.meal_type
+                elif kind == "workout":
+                    title, summary = row.title, row.content or f"{row.status} · {row.workout_kind}"
+                elif kind == "inbody":
+                    title = row.title
+                    metrics = [f"체중 {row.weight_kg} kg" if row.weight_kg is not None else "", f"골격근량 {row.muscle_kg} kg" if row.muscle_kg is not None else "", f"체지방률 {row.fat_pct}%" if row.fat_pct is not None else ""]
+                    summary = row.content or " · ".join(value for value in metrics if value)
+                else:
+                    title = next((line.strip() for line in row.text.splitlines() if line.strip()), "다이어리 기록")[:120]
+                    summary = row.text
+                entries.append({
+                    "id": row.id,
+                    "type": kind,
+                    "title": title,
+                    "summary": summary,
+                    "date": row.date.isoformat() if row.date else None,
+                    "deletedAt": state_store.from_epoch_ms(row.deleted_at),
+                })
+    return sorted(entries, key=lambda item: item["deletedAt"] or "", reverse=True)
+
+
+@app.post("/api/trash/{item_type}/{item_id}/restore")
+def restore_trash(item_type: str, item_id: str, request: Request) -> dict[str, Any]:
+    models = {
+        "todo": (database.Todo, "todo"),
+        "meal": (database.Meal, "meal"),
+        "workout": (database.Workout, "workout"),
+        "inbody": (database.InBody, "inbody"),
+        "diary": (database.Diary, "diary"),
+    }
+    selected = models.get(item_type)
+    if selected is None:
+        raise HTTPException(status_code=404, detail="휴지통 항목을 찾을 수 없습니다.")
+    model, entity_type = selected
+    with database.SessionLocal() as session:
+        row = session.get(model, item_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="휴지통 항목을 찾을 수 없습니다.")
+        if row.deleted_at is not None:
+            before = row.version
+            row.deleted_at = None
+            row.version += 1
+            row.updated_at = max(database.utc_now_ms(), row.updated_at + 1)
+            state_store.add_audit(session, "ui", "web", "restore", entity_type, row.id, before, row.version, ["deletedAt"], getattr(request.state, "request_id", None))
+            session.commit()
+        return {"ok": True, "id": item_id}
 
 
 @app.get("/api/meals")
@@ -1077,9 +1137,12 @@ def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="완료 여부는 true 또는 false여야 합니다.")
     if "important" in payload and not isinstance(payload["important"], bool):
         raise HTTPException(status_code=422, detail="중요 여부는 true 또는 false여야 합니다.")
+    kind = payload.get("kind", "task")
+    if kind not in {"schedule", "task"}:
+        raise HTTPException(status_code=422, detail="kind은 schedule 또는 task여야 합니다.")
     stamp = now_kst()
     todo = {
-        "id": new_id("todo"), "title": payload["title"].strip(), "date": item_date,
+        "id": new_id("todo"), "title": payload["title"].strip(), "kind": kind, "date": item_date,
         "startTime": start_time or None, "durationMin": duration,
         "important": normalize_important(payload.get("important"), payload.get("priority")),
         "memo": payload.get("memo", "") if isinstance(payload.get("memo", ""), str) else "",
