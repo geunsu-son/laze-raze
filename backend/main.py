@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import select
 
 from backend import database
 from backend import state_store
@@ -780,6 +781,24 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/health")
 def health() -> dict[str, bool]:
     return {"ok": True, "resetEnabled": os.environ.get("LAZE_ALLOW_RESET") == "1"}
+
+
+@app.get("/api/bot-tokens")
+def list_bot_tokens() -> list[dict[str, Any]]:
+    with database.SessionLocal() as session:
+        rows = session.scalars(select(database.BotToken).order_by(database.BotToken.name))
+        return [
+            {
+                "name": row.name,
+                "scopes": list(row.scopes or []),
+                "created_at": row.created_at,
+                "last_used_at": row.last_used_at,
+                "expires_at": row.expires_at,
+                "revoked": row.revoked_at is not None,
+                "revoked_at": row.revoked_at,
+            }
+            for row in rows
+        ]
 
 
 @app.get("/api/state")

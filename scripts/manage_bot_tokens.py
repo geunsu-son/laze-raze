@@ -20,9 +20,17 @@ AVAILABLE_SCOPES = {
     "read:summary",
     "read:todos",
     "read:health",
+    "read:routines",
+    "read:inbody",
+    "read:diary",
     "write:todos",
     "write:meals",
     "write:workouts",
+    "write:routines",
+    "write:inbody",
+    "write:health_weeks",
+    "write:weekly_notes",
+    "write:diary",
 }
 
 
