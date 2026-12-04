@@ -58,7 +58,9 @@ class BotApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.temp_dir = tempfile.TemporaryDirectory(prefix="laze-bot-api-")
+        cls.original_state_path = db.STATE_PATH
         db.configure_database(Path(cls.temp_dir.name) / "test.sqlite3")
+        db.STATE_PATH = Path(cls.temp_dir.name) / "planner.json"
         db.run_migrations()
         cls.seed_state = {
             "schemaVersion": 3,
@@ -125,6 +127,7 @@ class BotApiTests(unittest.TestCase):
         cls.server_thread.join(timeout=5)
         cls._test_socket.close()
         db.engine.dispose()
+        db.STATE_PATH = cls.original_state_path
         cls.temp_dir.cleanup()
 
     def __enter__(self) -> BotApiTests:
@@ -577,6 +580,126 @@ class BotApiTests(unittest.TestCase):
             self.assertEqual(long_range.status_code, 422)
             invalid_week = client.get("/api/bot/v1/health-weeks/2026-W54", headers=headers)
             self.assertEqual(invalid_week.status_code, 422)
+
+    def _insert_trash_records(self) -> None:
+        item_date = date(2026, 12, 3)
+        with db.SessionLocal.begin() as session:
+            session.add_all([
+                db.Meal(id="meal_trash", date=item_date, title="식단 기록", meal_type="점심", source="ui"),
+                db.Workout(id="workout_trash", date=item_date, title="운동 기록", source="ui"),
+                db.InBody(id="inbody_trash", date=item_date, title="인바디 기록", source="ui"),
+                db.Diary(id="diary_trash", date=item_date, text="다이어리 기록", created_at=db.utc_now_ms(), updated_at=db.utc_now_ms(), version=1),
+            ])
+
+    def test_bot_trash_delete_restore_round_trip_for_every_resource(self) -> None:
+        self._insert_trash_records()
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        resources = [
+            ("todos", "todo", "todo_seed", "/api/bot/v1/todos", "/api/bot/v1/todos/todo_seed", "write:todos"),
+            ("meals", "meal", "meal_trash", "/api/bot/v1/meals", "/api/bot/v1/meals/meal_trash", "write:meals"),
+            ("workouts", "workout", "workout_trash", "/api/bot/v1/workouts", "/api/bot/v1/workouts/workout_trash", "write:workouts"),
+            ("inbody", "inbody", "inbody_trash", "/api/bot/v1/inbody", "/api/bot/v1/inbody/inbody_trash", "write:inbody"),
+            ("diary", "diary", "diary_trash", "/api/bot/v1/diary", "/api/bot/v1/diary/diary_trash", "write:diary"),
+        ]
+        with self as client:
+            for resource, entity, item_id, list_path, item_path, _scope in resources:
+                current = client.get(item_path, headers=headers)
+                self.assertEqual(current.status_code, 200, current.text)
+                current_etag = current.headers.get("ETag") or current.json()["etag"]
+                deleted = client.request("DELETE", item_path, headers=headers | {"If-Match": current_etag, "Idempotency-Key": f"delete-{entity}"})
+                self.assertEqual(deleted.status_code, 200, deleted.text)
+                self.assertIsNotNone(deleted.json()["deletedAt"])
+                self.assertEqual(deleted.headers["ETag"], f'"{item_id}-v2"')
+                self.assertNotIn(item_id, {row.get("id") for row in client.get(list_path, headers=headers).json() if isinstance(row, dict)})
+                listed_deleted = client.get(list_path + "?includeDeleted=true", headers=headers)
+                self.assertIn(item_id, {row["id"] for row in listed_deleted.json()})
+                self.assertEqual(client.get(item_path, headers=headers).status_code, 404)
+                visible_deleted = client.get(item_path + "?includeDeleted=true", headers=headers)
+                self.assertEqual(visible_deleted.status_code, 200)
+                self.assertIsNotNone(visible_deleted.json()["deletedAt"])
+                restored = client.post(item_path + "/restore", headers=headers | {"If-Match": deleted.headers["ETag"], "Idempotency-Key": f"restore-{entity}"})
+                self.assertEqual(restored.status_code, 200, restored.text)
+                self.assertNotIn("deletedAt", restored.json())
+                self.assertIn(item_id, {row["id"] for row in client.get(list_path, headers=headers).json()})
+                with db.SessionLocal() as session:
+                    audit_rows = list(session.scalars(select(db.AuditLog).where(db.AuditLog.entity_type == entity, db.AuditLog.entity_id == item_id).order_by(db.AuditLog.occurred_at)))
+                self.assertEqual(sorted(row.action for row in audit_rows), ["delete", "restore"])
+                self.assertTrue(all(row.actor_type == "bot" and row.actor_name == "health-coach" for row in audit_rows))
+
+    def test_bot_trash_auth_scope_stale_match_and_idempotent_replay(self) -> None:
+        paths = [
+            "/api/bot/v1/todos/todo_seed", "/api/bot/v1/meals/meal_trash",
+            "/api/bot/v1/workouts/workout_trash", "/api/bot/v1/inbody/inbody_trash",
+            "/api/bot/v1/diary/diary_trash",
+        ]
+        self._insert_trash_records()
+        with self as client:
+            for path in paths:
+                for method, target in (("DELETE", path), ("POST", path + "/restore")):
+                    self.assertEqual(client.request(method, target).status_code, 401)
+                    self.assertEqual(client.request(method, target, headers={"X-Laze-Token": "lz_no_scope-token"}).status_code, 403)
+
+            headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+            stale_delete = client.request("DELETE", paths[0], headers=headers | {"If-Match": '"todo_seed-v0"'})
+            self.assertEqual(stale_delete.status_code, 412)
+            deleted = client.request("DELETE", paths[0], headers=headers | {"If-Match": '"todo_seed-v1"', "Idempotency-Key": "trash-delete-replay"})
+            replay = client.request("DELETE", paths[0], headers=headers | {"If-Match": '"todo_seed-v1"', "Idempotency-Key": "trash-delete-replay"})
+            self.assertEqual(deleted.status_code, 200)
+            self.assertEqual(replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(replay.json(), deleted.json())
+            stale_restore = client.post(paths[0] + "/restore", headers=headers | {"If-Match": '"todo_seed-v1"'})
+            self.assertEqual(stale_restore.status_code, 412)
+            restored = client.post(paths[0] + "/restore", headers=headers | {"If-Match": deleted.headers["ETag"], "Idempotency-Key": "trash-restore-replay"})
+            restore_replay = client.post(paths[0] + "/restore", headers=headers | {"If-Match": deleted.headers["ETag"], "Idempotency-Key": "trash-restore-replay"})
+            self.assertEqual(restored.status_code, 200)
+            self.assertEqual(restore_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(restore_replay.json(), restored.json())
+            with db.SessionLocal() as session:
+                audits = list(session.scalars(select(db.AuditLog).where(db.AuditLog.entity_type == "todo", db.AuditLog.entity_id == "todo_seed")))
+            self.assertEqual(sorted(row.action for row in audits), ["delete", "restore"])
+
+    def test_bot_trash_is_excluded_from_day_and_week_summaries(self) -> None:
+        self._insert_trash_records()
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        with self as client:
+            todo_etag = client.get("/api/bot/v1/todos/todo_seed", headers=headers).headers["ETag"]
+            client.request("DELETE", "/api/bot/v1/todos/todo_seed", headers=headers | {"If-Match": todo_etag})
+            meal_etag = client.get("/api/bot/v1/meals/meal_trash", headers=headers).headers["ETag"]
+            client.request("DELETE", "/api/bot/v1/meals/meal_trash", headers=headers | {"If-Match": meal_etag})
+            day = client.get("/api/bot/v1/day?date=2026-12-03", headers=headers).json()
+            week = client.get("/api/bot/v1/week?week=2026-W49", headers=headers).json()
+        self.assertEqual(day["todos"]["open"], 0)
+        self.assertEqual(day["health"]["meals"], 0)
+        self.assertEqual(next(row for row in week["days"] if row["date"] == "2026-12-03")["openTodos"], 0)
+        self.assertEqual(next(row for row in week["days"] if row["date"] == "2026-12-03")["kcal"], 0)
+
+    def test_todo_kind_create_patch_read_validation_and_ui_trash_routes(self) -> None:
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        with self as client:
+            scheduled = client.post("/api/bot/v1/todos", json={"title": "행사", "kind": "schedule", "date": "2026-12-05"}, headers=headers)
+            task = client.post("/api/bot/v1/todos", json={"title": "정리"}, headers=headers)
+            invalid = client.post("/api/bot/v1/todos", json={"title": "잘못된 종류", "kind": "other"}, headers=headers)
+            self.assertEqual(scheduled.status_code, 201, scheduled.text)
+            self.assertEqual(scheduled.json()["kind"], "schedule")
+            self.assertEqual(task.json()["kind"], "task")
+            self.assertEqual(invalid.status_code, 422)
+            current = client.get(f"/api/bot/v1/todos/{scheduled.json()['id']}", headers=headers)
+            patched = client.patch(f"/api/bot/v1/todos/{scheduled.json()['id']}", json={"kind": "task"}, headers=headers | {"If-Match": current.headers["ETag"]})
+            self.assertEqual(patched.json()["kind"], "task")
+            invalid_patch = client.patch(f"/api/bot/v1/todos/{scheduled.json()['id']}", json={"kind": "other"}, headers=headers | {"If-Match": patched.headers["ETag"]})
+            self.assertEqual(invalid_patch.status_code, 422)
+
+            ui_delete = client.request("DELETE", "/api/todos/todo_seed", headers={"If-Match": '"todo_seed-v1"'})
+            self.assertEqual(ui_delete.status_code, 200)
+            trash = client.get("/api/trash")
+            self.assertTrue(any(row["id"] == "todo_seed" and row["type"] == "todo" for row in trash.json()))
+            ui_restore = client.post("/api/trash/todo/todo_seed/restore")
+            self.assertEqual(ui_restore.status_code, 200, ui_restore.text)
+            self.assertIn("todo_seed", {row["id"] for row in client.get("/api/state").json()["todos"]})
+        with db.SessionLocal() as session:
+            audit_rows = list(session.scalars(select(db.AuditLog).where(db.AuditLog.entity_id == "todo_seed").order_by(db.AuditLog.occurred_at)))
+        self.assertEqual(sorted(row.action for row in audit_rows), ["delete", "restore"])
+        self.assertTrue(all(row.actor_type == "ui" for row in audit_rows))
 
 
 if __name__ == "__main__":

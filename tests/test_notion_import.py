@@ -113,6 +113,8 @@ class NotionImportTests(unittest.TestCase):
         todo = state["todos"][0]
         meal = state["meals"][0]
 
+        self.assertEqual(todo["kind"], "schedule")
+        self.assertEqual(todo["notionKind"], "일정")
         self.assertEqual((todo["date"], todo["startTime"], todo["durationMin"]), ("2026-10-31", "10:00", 90))
         self.assertTrue(todo["done"])
         self.assertEqual(todo["tagIds"], [state["tags"][0]["id"]])
