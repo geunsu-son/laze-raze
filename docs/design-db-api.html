@@ -108,6 +108,7 @@
       <section class="section" id="schema">
         <h2>2. 제안 스키마</h2>
         <p>DB 컬럼은 <code>snake_case</code>, 기존 UI와 봇 API의 JSON은 호환성을 위해 <code>camelCase</code>를 유지합니다. 기본 PK는 기존 문자열 ID를 그대로 보존할 수 있는 <code>TEXT</code>입니다. 일반 mutable 행에는 <code>created_at</code>, <code>updated_at</code>, <code>version</code>; 복구 가능한 행에는 <code>deleted_at</code>을 둡니다.</p>
+        <p>할 일 분류는 <code>todos.kind TEXT NOT NULL</code>에 저장하며 값은 <code>schedule</code> 또는 <code>task</code>, 기본값은 <code>task</code>입니다. DB의 CHECK 제약과 API 검증이 두 값만 허용합니다.</p>
         <div class="callout pink"><strong>시간 규약:</strong> <code>date</code>는 KST 기준 <code>DATE</code>, <code>start_time</code>/기록 <code>time</code>은 <code>TIME</code>(로컬 벽시계 시각), 저장·수정 시각은 UTC epoch milliseconds 정수로 저장합니다. API에서는 <code>Asia/Seoul</code>을 적용해 RFC 3339 <code>+09:00</code> 값으로 반환합니다. SQLite의 timezone-aware <code>DATETIME</code>이 시간대를 강제하지 않으므로 저장 표현을 하나로 고정합니다.</div>
 
         <h3>핵심 엔티티와 열</h3>
@@ -274,7 +275,11 @@
           </tbody>
         </table></div>
         <p>FastAPI 기본 OpenAPI 설정을 사용하므로 실행 후 <code>/docs</code> (Swagger UI), <code>/redoc</code>, <code>/openapi.json</code>이 자동 생성됩니다. 라우트·요청/응답 모델·검증 규칙을 구현과 함께 확인할 수 있습니다.</p>
-        <p>삭제는 초기 봇 API에서 제공하지 않습니다. 실수 수정은 <code>PATCH</code>, 취소된 운동은 <code>status: "스킵"</code>으로 표현합니다. 요약 응답은 원문 일기·메모나 건강 측정치를 기본 포함하지 않도록 최소화합니다.</p>
+        <h3>삭제와 복원, 일정 구분</h3>
+        <p><code>DELETE /todos/{id}</code>, <code>/meals/{id}</code>, <code>/workouts/{id}</code>, <code>/inbody/{id}</code>, <code>/diary/{id}</code>는 항목을 휴지통으로 이동하고 갱신된 항목과 <code>deletedAt</code>을 반환합니다. 각 경로에 <code>/restore</code>를 붙인 POST는 복원합니다. 각 리소스의 기존 <code>write:todos</code>, <code>write:meals</code>, <code>write:workouts</code>, <code>write:inbody</code>, <code>write:diary</code> scope를 그대로 사용하며 새 scope는 없습니다.</p>
+        <p>삭제와 복원은 <code>If-Match</code>와 <code>Idempotency-Key</code>를 지원합니다. If-Match 누락은 428, 오래된 ETag는 412입니다. 이미 휴지통에 있는 항목을 다시 삭제하거나 활성 항목을 복원하면 200으로 현재 항목을 반환하고 버전과 감사 로그를 바꾸지 않습니다. 상태 변경은 봇 actor의 <code>delete</code>/<code>restore</code> 감사 로그를 남깁니다. 영구 삭제는 봇 API로 제공하지 않습니다.</p>
+        <p>목록과 단건 조회는 기본적으로 휴지통 항목을 제외합니다. <code>?includeDeleted=true</code>는 <code>deletedAt</code>과 함께 포함하며, 기본 단건 조회에서 휴지통 항목은 404입니다. 날짜·주간 요약도 삭제된 항목을 제외합니다. UI는 <code>GET /api/trash</code>로 목록을 읽고 <code>POST /api/trash/{type}/{id}/restore</code>로 복원하며, UI 삭제·복원 감사 actor type은 <code>ui</code>입니다.</p>
+        <p>Todo에는 <code>kind</code> (<code>schedule</code> 또는 <code>task</code>, 기본 <code>task</code>)가 있습니다. Notion <code>구분=일정</code>만 <code>schedule</code>로 변환하고 <code>높음</code>은 기존 중요 표시로 유지합니다. 마이그레이션은 source metadata의 notionKind를 기준으로 채우며 <code>updated_at</code>과 <code>version</code>을 바꾸지 않습니다.</p>
 
         <h3>요청 예시: 생성 후 부분 수정</h3>
         <pre><code>POST /api/bot/v1/todos
@@ -497,7 +502,7 @@ Content-Type: application/json
         <div class="question"><strong>3. 봇 권한</strong> — briefing은 읽기 전용, health coach는 meals/workouts 쓰기부터 시작하고, todo 쓰기는 명시적으로 추가하는 게 맞나요?</div>
         <div class="question"><strong>4. 중복 이벤트 정책</strong> — 같은 <code>externalId</code>를 같은 본문으로 재전송하면 기존 레코드 반환, 다른 본문이면 409 후 PATCH 요구가 괜찮나요?</div>
         <div class="question"><strong>5. 감사 개인정보</strong> — 감사 로그는 필드명·행동·행위자·버전만 보존하고 본문·건강 수치 원문은 복제하지 않는 정책이면 충분한가요? 보존 기간도 정해야 합니다.</div>
-        <div class="question"><strong>6. 삭제·보관</strong> — 일기/할 일/건강 기록은 소프트 삭제, 태그/루틴은 보관으로 되돌릴 수 있게 하는 방향이 맞나요?</div>
+        <div class="question"><strong>6. 삭제 정책</strong> — 일반 기록은 휴지통으로 이동·복원하고, 영구 삭제는 봇 API에서 제공하지 않습니다. 태그·루틴은 기존 별도 상태를 유지합니다.</div>
         <div class="question"><strong>7. 이관 메타데이터</strong> — Notion의 <code>source</code>, <code>externalId</code>, 추가 속성을 보존하고 이후 Notion에 쓰지 않는 설계에 동의하나요?</div>
         <div class="question"><strong>8. 사진 입력</strong> — bot의 사진 업로드·첨부는 지금 필요한가요? 그렇지 않으면 초기 API에서는 제외합니다.</div>
         <div class="question"><strong>9. 2026년 범위</strong> — 이번에는 Notion 날짜 속성 기준으로 가져왔습니다. 날짜와 무관하게 Notion 생성일이 2026년인 페이지도 추가해야 하나요?</div>

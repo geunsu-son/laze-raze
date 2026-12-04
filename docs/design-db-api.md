@@ -55,7 +55,7 @@ Content-Type: application/json
 2. 첫 bot 권한은 브리핑 `read:summary`와 건강 코치 `write:meals`, `write:workouts`로 시작하고, 할 일 쓰기는 별도 승인할까요?
 3. 동일 `externalId`에 다른 내용이 오면 위 제안처럼 `409` 후 명시적 `PATCH`를 요구하면 될까요?
 4. 감사 로그에는 변경 필드와 민감하지 않은 요약만 남기고 메모·일기·식사 내용과 건강 수치 원문은 복제하지 않는 것으로 충분할까요?
-5. 보관/삭제는 일반 기록을 소프트 삭제하고 태그·루틴은 보관 상태로 되돌릴 수 있게 하는 정책이 맞나요?
+5. 삭제 정책은 일반 기록을 휴지통으로 이동·복원하고 봇 API에는 영구 삭제를 제공하지 않습니다. 태그·루틴은 기존 별도 상태를 유지합니다.
 6. 봇에서 사진 업로드도 필요한가요? 초기 버전은 사진 URL/미디어 관리 권한을 주지 않는 안을 권합니다.
 7. Notion 가져오기 메타데이터(`source`, `externalId`, 기존 notion 필드)는 추적용으로 보존할까요? 설계는 `sourceMetadata`에 보존하는 안입니다.
 8. 이번 이관은 Notion 날짜 속성(기간/건강 날짜)이 KST 기준 2026년인 페이지로 한정했다. Notion 생성일이 2026년인 페이지도 날짜 속성과 무관하게 추가로 포함해야 하나요?
@@ -128,7 +128,24 @@ Content-Type: application/json
 
 주간 키는 ISO 8601 주차 형식 YYYY-Www를 사용한다(예: 2026-W49). weekly-notes와 health-weeks 테이블의 iso_week 키도 이 형식이다. health-weeks 범위의 from/to는 이 주 키를 사용한다.
 
-새로운 모든 쓰기 요청은 Idempotency-Key 재전송을 지원한다. 기존 레코드 수정은 ETag와 If-Match로 낙관적 동시성을 검사한다. PATCH와 routine log, health week, weekly note의 기존 레코드 PUT은 If-Match 누락 시 428, 오래된 값이면 412다. Diary PUT은 기존 봇 항목에 If-Match를 보낸 경우 검사하고, PATCH는 If-Match를 요구한다. InBody externalId는 토큰의 source 안에서 유일하며 다른 내용으로 재사용하면 409다. 감사 로그에는 actor=토큰 이름과 바뀐 필드명만 기록한다. 봇 DELETE 경로는 없다.
+새로운 모든 쓰기 요청은 Idempotency-Key 재전송을 지원한다. 기존 레코드 수정은 ETag와 If-Match로 낙관적 동시성을 검사한다. PATCH와 routine log, health week, weekly note의 기존 레코드 PUT은 If-Match 누락 시 428, 오래된 값이면 412다. Diary PUT은 기존 봇 항목에 If-Match를 보낸 경우 검사하고, PATCH는 If-Match를 요구한다. InBody externalId는 토큰의 source 안에서 유일하며 다른 내용으로 재사용하면 409다. 감사 로그에는 actor=토큰 이름과 바뀐 필드명만 기록한다. 봇 삭제는 휴지통 이동만 제공하며 영구 삭제 경로는 없다.
+
+### 삭제와 복원, 일정 구분
+
+| Method | 경로 | Scope | 동작 |
+|---|---|---|---|
+| DELETE | `/api/bot/v1/todos/{id}` | `write:todos` | 할 일을 휴지통으로 이동하고 갱신된 항목과 `deletedAt`을 반환 |
+| POST | `/api/bot/v1/todos/{id}/restore` | `write:todos` | 할 일을 복원하고 `deletedAt`을 비운 항목을 반환 |
+| DELETE / POST | `/api/bot/v1/meals/{id}` · `/api/bot/v1/meals/{id}/restore` | `write:meals` | 식단 삭제·복원 |
+| DELETE / POST | `/api/bot/v1/workouts/{id}` · `/api/bot/v1/workouts/{id}/restore` | `write:workouts` | 운동 삭제·복원 |
+| DELETE / POST | `/api/bot/v1/inbody/{id}` · `/api/bot/v1/inbody/{id}/restore` | `write:inbody` | 인바디 삭제·복원 |
+| DELETE / POST | `/api/bot/v1/diary/{id}` · `/api/bot/v1/diary/{id}/restore` | `write:diary` | 다이어리 삭제·복원 |
+
+삭제·복원 요청은 해당 리소스의 기존 쓰기 scope를 사용하며 새 scope는 없다. 두 동작 모두 현재 ETag의 `If-Match`와 `Idempotency-Key`를 지원한다. If-Match 누락은 428, 오래된 ETag는 412다. 이미 휴지통에 있는 항목을 다시 삭제하거나 활성 항목을 복원하면 200으로 현재 항목을 반환하고 버전·감사 로그는 변경하지 않는다. 실제 상태 변경은 `version`, `updatedAt`을 갱신하고 봇 actor의 `delete` 또는 `restore` 감사 로그를 남긴다.
+
+목록·단건 조회는 기본적으로 휴지통 항목을 제외한다. `?includeDeleted=true`를 지정하면 `deletedAt`과 함께 포함하고, 휴지통 항목을 기본 단건 경로로 읽으면 404다. 날짜·주간 요약에서도 휴지통 항목은 제외한다. UI는 `GET /api/trash`와 `POST /api/trash/{todo|meal|workout|inbody|diary}/{id}/restore`를 사용한다. UI 삭제는 소프트 삭제이며 `actor_type=ui` 감사 로그를 남긴다.
+
+할 일의 `kind`는 `schedule` 또는 `task`이며 기본값은 `task`다. Notion 가져오기에서 `구분=일정`은 `schedule`, 나머지는 `task`로 저장한다. `높음`은 기존처럼 중요 표시로 처리되며 일정으로 분류하지 않는다. DB 마이그레이션은 `source_metadata.notionKind`가 `일정`인 행만 일정으로 바꾸고 `updated_at`과 `version`은 건드리지 않는다.
 
 다이어리는 날짜마다 여러 UI 항목을 저장할 수 있다. 봇 PUT/PATCH는 토큰별 날짜 항목 하나를 다루므로 같은 날의 UI나 다른 봇 항목을 덮어쓰지 않는다. 모든 라우트는 동일한 SQLAlchemy 테이블을 사용하므로 봇 수정은 UI 상태에도 반영된다.
 

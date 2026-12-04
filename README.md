@@ -109,7 +109,17 @@ Content-Type: application/json
 
 Week keys use ISO week format YYYY-Www (for example, 2026-W49); from and to are inclusive ISO week keys. Diary storage allows multiple entries per date. Bot PUT and PATCH address one stable entry per bot token and date, so other entries for the same day remain intact. Routines are ordered by created_at, then id, matching the UI's stored order.
 
-All bot writes accept Idempotency-Key; a repeated key and identical request replays the original response. Existing-record PATCH requests and routine/weekly PUT requests require the current ETag in If-Match (428 if missing, 412 if stale). Diary PUT checks If-Match when supplied for an existing entry. InBody externalId is unique per bot source; conflicting content returns 409. Audit rows record the bot token name and changed field names only. The bot API has no DELETE routes and does not accept media uploads or a write:media scope.
+All bot writes accept Idempotency-Key; a repeated key and identical request replays the original response. Existing-record PATCH requests and routine/weekly PUT requests require the current ETag in If-Match (428 if missing, 412 if stale). Diary PUT checks If-Match when supplied for an existing entry. InBody externalId is unique per bot source; conflicting content returns 409. Audit rows record the bot token name and changed field names only. Bot DELETE moves records to the trash; permanent deletion is not exposed. The bot API does not accept media uploads or a write:media scope.
+
+### Trash and Todo kind
+
+`DELETE /api/bot/v1/{todos|meals|workouts|inbody|diary}/{id}` moves a record to the trash and returns the updated item, including `deletedAt`. `POST` to the same path plus `/restore` restores it and returns the item with `deletedAt` cleared. Both use the resource's existing write scope (`write:todos`, `write:meals`, `write:workouts`, `write:inbody`, or `write:diary`); no scope was added. Both require `If-Match` and support `Idempotency-Key`; a missing `If-Match` returns 428 and a stale value returns 412. Repeating delete on an item already in the trash, or restore on an active item, returns 200 with the unchanged item and does not add an audit row.
+
+List and item reads exclude trashed records by default. Add `?includeDeleted=true` to include them; trashed item reads otherwise return 404. Day and week summaries continue to omit trashed records. Delete and restore changes add `audit_log` rows with action `delete` or `restore` and the bot token actor.
+
+Todos expose `kind`, which is `schedule` or `task` and defaults to `task`. The migration maps `source_metadata.notionKind == "일정"` to `schedule`; all other values map to `task`. The Notion importer keeps `높음` as the important flag and does not treat it as a schedule.
+
+The UI trash screen uses `GET /api/trash` and restores with `POST /api/trash/{todo|meal|workout|inbody|diary}/{id}/restore`. Existing UI delete actions move records to the trash and write audit rows with actor type `ui`.
 
 The read-only UI endpoint GET /api/bot-tokens returns token names, scopes, lifecycle timestamps, and revocation state. It never returns token values, hashes, prefixes, or IDs.
 
