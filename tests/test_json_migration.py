@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,10 +14,9 @@ from scripts.migrate_planner_json import migrate
 
 class PlannerJsonMigrationTests(unittest.TestCase):
     def test_current_planner_json_migrates_and_round_trips_in_temporary_database(self) -> None:
-        from backend.database import STATE_PATH
+        from backend.main import normalize_state, sample_state
 
-        source = STATE_PATH
-        source_bytes = source.read_bytes()
+        source_bytes = json.dumps(normalize_state(sample_state()), ensure_ascii=False).encode("utf-8")
         with tempfile.TemporaryDirectory(prefix="laze-json-migration-") as temp_dir:
             temp_data = Path(temp_dir) / "data"
             temp_data.mkdir()

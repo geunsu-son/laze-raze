@@ -1,19 +1,26 @@
 from __future__ import annotations
 
 import hashlib
+import json as jsonlib
+import socket
+import threading
 import tempfile
+import time
 import unittest
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from urllib import error as urlerror
+from urllib import request as urlrequest
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import delete, select
+import uvicorn
 
 from backend import database as db
 from backend import bot_api
-from backend.state_store import StaleStateVersion, import_planner_state, reset_expected_version, reset_request_actor, set_expected_version, set_request_actor, update_state
+from backend.state_store import StaleStateVersion, import_planner_state, read_state, reset_expected_version, reset_request_actor, set_expected_version, set_request_actor, update_state
 
 
 class FakeRequest:
@@ -28,6 +35,23 @@ class FakeResponse:
     def __init__(self) -> None:
         self.status_code = 200
         self.headers: dict[str, str] = {}
+
+
+class HttpResult:
+    def __init__(self, status_code: int, headers: Any, body: bytes) -> None:
+        self.status_code = status_code
+        self.headers = headers
+        self.text = body.decode("utf-8")
+
+    def json(self) -> Any:
+        return jsonlib.loads(self.text)
+
+
+ALL_SCOPES = {
+    "read:summary", "read:todos", "read:health", "read:routines", "read:inbody", "read:diary",
+    "write:todos", "write:meals", "write:workouts", "write:routines", "write:inbody",
+    "write:health_weeks", "write:weekly_notes", "write:diary",
+}
 
 
 class BotApiTests(unittest.TestCase):
@@ -48,10 +72,24 @@ class BotApiTests(unittest.TestCase):
             "meals": [], "workouts": [], "inbody": [], "healthWeeks": {},
             "prefs": {"theme": "laze", "fontFamily": "noto-sans-kr", "view": "daily", "todoView": "list", "date": "2026-12-03", "kcalBaseline": 2200, "petals": True},
         }
-        cls.principal = bot_api.BotPrincipal("bot_test", "health-coach", frozenset({"read:summary", "read:todos", "read:health", "write:todos", "write:meals", "write:workouts"}))
+        cls.principal = bot_api.BotPrincipal("bot_test", "health-coach", frozenset(ALL_SCOPES))
         from backend.main import app
 
+        cls.app = app
         cls.openapi = app.openapi()
+        cls._test_socket = socket.socket()
+        cls._test_socket.bind(("127.0.0.1", 0))
+        cls._test_socket.listen(16)
+        cls.server_port = cls._test_socket.getsockname()[1]
+        cls.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=cls.server_port, log_level="critical", access_log=False))
+        cls.server_thread = threading.Thread(target=cls.server.run, kwargs={"sockets": [cls._test_socket]}, daemon=True)
+        cls.server_thread.start()
+        for _ in range(100):
+            if cls.server.started:
+                break
+            time.sleep(0.05)
+        if not cls.server.started:
+            raise RuntimeError("test API server did not start")
 
     def setUp(self) -> None:
         with db.SessionLocal.begin() as session:
@@ -62,18 +100,62 @@ class BotApiTests(unittest.TestCase):
             session.add(db.BotToken(
                 id="bot_test", name="health-coach", token_prefix=token[:12],
                 token_hash=hashlib.sha256(token.encode()).hexdigest(),
-                scopes=["read:summary", "read:todos", "read:health", "write:todos", "write:meals", "write:workouts"],
+                scopes=sorted(ALL_SCOPES),
                 created_at=db.utc_now_ms(),
             ))
             session.add(db.BotToken(
                 id="bot_readonly", name="briefing-reader", token_prefix="lz_read_only", token_hash=hashlib.sha256(b"lz_read_only_token").hexdigest(),
                 scopes=["read:summary", "read:todos"], created_at=db.utc_now_ms(),
             ))
+            no_scope_token = "lz_no_scope-token"
+            session.add(db.BotToken(
+                id="bot_no_scope", name="no-scope", token_prefix=no_scope_token[:12],
+                token_hash=hashlib.sha256(no_scope_token.encode()).hexdigest(),
+                scopes=[], created_at=db.utc_now_ms(),
+            ))
+            session.add(db.BotToken(
+                id="bot_revoked", name="retired-bot", token_prefix="lz_retired_to",
+                token_hash=hashlib.sha256(b"lz_retired_token_secret").hexdigest(),
+                scopes=["read:summary"], created_at=db.utc_now_ms(), revoked_at=db.utc_now_ms(),
+            ))
 
     @classmethod
     def tearDownClass(cls) -> None:
+        cls.server.should_exit = True
+        cls.server_thread.join(timeout=5)
+        cls._test_socket.close()
         db.engine.dispose()
         cls.temp_dir.cleanup()
+
+    def __enter__(self) -> BotApiTests:
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        return None
+
+    def request(self, method: str, path: str, json: Any = None, headers: dict[str, str] | None = None) -> HttpResult:
+        data = jsonlib.dumps(json).encode("utf-8") if json is not None else None
+        request_headers = dict(headers or {})
+        if data is not None:
+            request_headers.setdefault("Content-Type", "application/json")
+        request = urlrequest.Request(f"http://127.0.0.1:{self.server_port}{path}", data=data, headers=request_headers, method=method)
+        try:
+            with urlrequest.urlopen(request, timeout=5) as response:
+                return HttpResult(response.status, response.headers, response.read())
+        except urlerror.HTTPError as response:
+            return HttpResult(response.code, response.headers, response.read())
+
+    def get(self, path: str, headers: dict[str, str] | None = None) -> HttpResult:
+        return self.request("GET", path, headers=headers)
+
+    def post(self, path: str, json: Any = None, headers: dict[str, str] | None = None) -> HttpResult:
+        return self.request("POST", path, json=json, headers=headers)
+
+    def put(self, path: str, json: Any = None, headers: dict[str, str] | None = None) -> HttpResult:
+        return self.request("PUT", path, json=json, headers=headers)
+
+    def patch(self, path: str, json: Any = None, headers: dict[str, str] | None = None) -> HttpResult:
+        return self.request("PATCH", path, json=json, headers=headers)
 
     def test_token_required_and_scope_is_enforced(self) -> None:
         with self.assertRaises(HTTPException) as missing:
@@ -216,6 +298,285 @@ class BotApiTests(unittest.TestCase):
             self.assertEqual((weekly_note.text, weekly_note.version), ("기존 주간 메모", initial_weekly_note_version))
         self.assertEqual(audits[-1].actor_type, "ui")
         self.assertEqual(audits[-1].changed_fields, ["memo"])
+
+    def test_each_new_bot_route_checks_authentication_and_scope(self) -> None:
+        routes = [
+            ("GET", "/api/bot/v1/routines", None),
+            ("GET", "/api/bot/v1/routine-logs?from=2026-12-03&to=2026-12-03", None),
+            ("PUT", "/api/bot/v1/routines/routine_seed/logs/2026-12-03", {"done": True}),
+            ("GET", "/api/bot/v1/inbody", None),
+            ("GET", "/api/bot/v1/inbody/missing", None),
+            ("POST", "/api/bot/v1/inbody", {"date": "2026-12-03", "title": "checkup"}),
+            ("PATCH", "/api/bot/v1/inbody/missing", {"comment": "updated"}),
+            ("GET", "/api/bot/v1/health-weeks?from=2026-W49&to=2026-W49", None),
+            ("GET", "/api/bot/v1/health-weeks/2026-W49", None),
+            ("PUT", "/api/bot/v1/health-weeks/2026-W49", {"summary": "summary", "comment": "comment"}),
+            ("GET", "/api/bot/v1/weekly-notes/2026-W49", None),
+            ("PUT", "/api/bot/v1/weekly-notes/2026-W49", {"content": "note"}),
+            ("GET", "/api/bot/v1/diary?from=2026-12-03&to=2026-12-03", None),
+            ("GET", "/api/bot/v1/diary/2026-12-03", None),
+            ("PUT", "/api/bot/v1/diary/2026-12-03", {"content": "entry"}),
+            ("PATCH", "/api/bot/v1/diary/2026-12-03", {"content": "entry"}),
+        ]
+        with self as client:
+            for method, path, body in routes:
+                missing = client.request(method, path, json=body)
+                self.assertEqual(missing.status_code, 401, f"{method} {path}: {missing.text}")
+                denied = client.request(
+                    method,
+                    path,
+                    json=body,
+                    headers={"X-Laze-Token": "lz_no_scope-token"},
+                )
+                self.assertEqual(denied.status_code, 403, f"{method} {path}: {denied.text}")
+
+    def test_new_routes_round_trip_idempotency_audit_and_ui_state(self) -> None:
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        with self as client:
+            routines = client.get("/api/bot/v1/routines", headers=headers)
+            self.assertEqual(routines.status_code, 200)
+            self.assertEqual(routines.json()[0]["order"], 0)
+            self.assertEqual(routines.json()[0]["id"], "routine_seed")
+
+            logs = client.get("/api/bot/v1/routine-logs?from=2026-12-03&to=2026-12-03", headers=headers)
+            self.assertTrue(logs.json()[0]["done"])
+            routine_etag = logs.json()[0]["etag"]
+            missing_match = client.put(
+                "/api/bot/v1/routines/routine_seed/logs/2026-12-03",
+                json={"done": False},
+                headers=headers,
+            )
+            self.assertEqual(missing_match.status_code, 428)
+            check = client.put(
+                "/api/bot/v1/routines/routine_seed/logs/2026-12-03",
+                json={"done": False},
+                headers=headers | {"If-Match": routine_etag, "Idempotency-Key": "routine-log-update"},
+            )
+            self.assertEqual(check.status_code, 200)
+            self.assertFalse(check.json()["done"])
+            replay = client.put(
+                "/api/bot/v1/routines/routine_seed/logs/2026-12-03",
+                json={"done": False},
+                headers=headers | {"If-Match": routine_etag, "Idempotency-Key": "routine-log-update"},
+            )
+            self.assertEqual(replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(replay.json(), check.json())
+            stale = client.put(
+                "/api/bot/v1/routines/routine_seed/logs/2026-12-03",
+                json={"done": True},
+                headers=headers | {"If-Match": routine_etag},
+            )
+            self.assertEqual(stale.status_code, 412)
+            day = client.get("/api/bot/v1/day?date=2026-12-03", headers=headers).json()
+            self.assertEqual(day["routines"]["done"], 0)
+            self.assertFalse(day["routines"]["items"][0]["done"])
+
+            inbody_payload = {
+                "date": "2026-12-03",
+                "title": "checkup",
+                "metrics": {"weightKg": 70.4, "fatPct": 21.2},
+                "externalId": "health-coach:inbody:one",
+            }
+            created = client.post(
+                "/api/bot/v1/inbody",
+                json=inbody_payload,
+                headers=headers | {"Idempotency-Key": "inbody-create"},
+            )
+            self.assertEqual(created.status_code, 201)
+            self.assertEqual(created.json()["metrics"]["weightKg"], 70.4)
+            replay = client.post(
+                "/api/bot/v1/inbody",
+                json=inbody_payload,
+                headers=headers | {"Idempotency-Key": "inbody-create"},
+            )
+            self.assertEqual(replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(replay.json(), created.json())
+            self.assertEqual(len(client.get("/api/bot/v1/inbody?from=2026-12-03&to=2026-12-03", headers=headers).json()), 1)
+            self.assertEqual(client.get(f"/api/bot/v1/inbody/{created.json()['id']}", headers=headers).status_code, 200)
+            conflict = client.post(
+                "/api/bot/v1/inbody",
+                json=inbody_payload | {"title": "different"},
+                headers=headers | {"Idempotency-Key": "inbody-conflict"},
+            )
+            self.assertEqual(conflict.status_code, 409)
+            patched = client.patch(
+                f"/api/bot/v1/inbody/{created.json()['id']}",
+                json={"comment": "weekly check", "metrics": {"muscleKg": 31.1}},
+                headers=headers | {"If-Match": created.headers["ETag"], "Idempotency-Key": "inbody-patch"},
+            )
+            self.assertEqual(patched.status_code, 200)
+            patch_replay = client.patch(
+                f"/api/bot/v1/inbody/{created.json()['id']}",
+                json={"comment": "weekly check", "metrics": {"muscleKg": 31.1}},
+                headers=headers | {"If-Match": created.headers["ETag"], "Idempotency-Key": "inbody-patch"},
+            )
+            self.assertEqual(patch_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(patch_replay.json(), patched.json())
+            stale = client.patch(
+                f"/api/bot/v1/inbody/{created.json()['id']}",
+                json={"comment": "stale"},
+                headers=headers | {"If-Match": created.headers["ETag"]},
+            )
+            self.assertEqual(stale.status_code, 412)
+
+            self.assertEqual(client.get("/api/bot/v1/health-weeks?from=2026-W49&to=2026-W49", headers=headers).json(), [])
+            missing_week = client.get("/api/bot/v1/health-weeks/2026-W49", headers=headers)
+            self.assertEqual(missing_week.json()["version"], 0)
+            health_week = client.put(
+                "/api/bot/v1/health-weeks/2026-W49",
+                json={"summary": "walked regularly", "comment": "rested well"},
+                headers=headers | {"Idempotency-Key": "health-week-create"},
+            )
+            self.assertEqual(health_week.status_code, 201)
+            health_week_replay = client.put(
+                "/api/bot/v1/health-weeks/2026-W49",
+                json={"summary": "walked regularly", "comment": "rested well"},
+                headers=headers | {"Idempotency-Key": "health-week-create"},
+            )
+            self.assertEqual(health_week_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(health_week_replay.json(), health_week.json())
+            self.assertEqual(client.get("/api/bot/v1/health-weeks/2026-W49", headers=headers).json()["summary"], "walked regularly")
+            current_week = client.get("/api/bot/v1/health-weeks/2026-W49", headers=headers)
+            updated_week = client.put(
+                "/api/bot/v1/health-weeks/2026-W49",
+                json={"summary": "more movement", "comment": "rested well"},
+                headers=headers | {"If-Match": current_week.headers["ETag"], "Idempotency-Key": "health-week-update"},
+            )
+            week_replay = client.put(
+                "/api/bot/v1/health-weeks/2026-W49",
+                json={"summary": "more movement", "comment": "rested well"},
+                headers=headers | {"If-Match": current_week.headers["ETag"], "Idempotency-Key": "health-week-update"},
+            )
+            self.assertEqual(week_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(week_replay.json(), updated_week.json())
+            stale = client.put(
+                "/api/bot/v1/health-weeks/2026-W49",
+                json={"summary": "stale", "comment": "rested well"},
+                headers=headers | {"If-Match": missing_week.headers["ETag"]},
+            )
+            self.assertEqual(stale.status_code, 412)
+
+            note = client.get("/api/bot/v1/weekly-notes/2026-W49", headers=headers)
+            self.assertEqual(note.json()["content"], "기존 주간 메모")
+            self.assertEqual(client.get("/api/bot/v1/week?week=2026-W49", headers=headers).json()["weeklyNote"]["content"], "기존 주간 메모")
+            saved_note = client.put(
+                "/api/bot/v1/weekly-notes/2026-W49",
+                json={"content": "bot weekly note"},
+                headers=headers | {"If-Match": note.headers["ETag"], "Idempotency-Key": "weekly-note-update"},
+            )
+            note_replay = client.put(
+                "/api/bot/v1/weekly-notes/2026-W49",
+                json={"content": "bot weekly note"},
+                headers=headers | {"If-Match": note.headers["ETag"], "Idempotency-Key": "weekly-note-update"},
+            )
+            self.assertEqual(note_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(note_replay.json(), saved_note.json())
+            stale = client.put(
+                "/api/bot/v1/weekly-notes/2026-W49",
+                json={"content": "stale note"},
+                headers=headers | {"If-Match": note.headers["ETag"]},
+            )
+            self.assertEqual(stale.status_code, 412)
+
+            diary_day = client.get("/api/bot/v1/diary/2026-12-03", headers=headers)
+            self.assertEqual(len(diary_day.json()["entries"]), 1)
+            diary = client.put(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "**bot** diary"},
+                headers=headers | {"Idempotency-Key": "diary-create"},
+            )
+            self.assertEqual(diary.status_code, 201)
+            diary_replay = client.put(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "**bot** diary"},
+                headers=headers | {"Idempotency-Key": "diary-create"},
+            )
+            self.assertEqual(diary_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(diary_replay.json(), diary.json())
+            diary_day = client.get("/api/bot/v1/diary/2026-12-03", headers=headers).json()
+            self.assertEqual(len(diary_day["entries"]), 2)
+            self.assertEqual(diary_day["entries"][0]["content"], "기존 일기")
+            self.assertEqual(len(client.get("/api/bot/v1/diary?from=2026-12-03&to=2026-12-03", headers=headers).json()), 2)
+            replaced = client.put(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "**updated** diary"},
+                headers=headers | {"If-Match": diary.headers["ETag"], "Idempotency-Key": "diary-replace"},
+            )
+            replace_replay = client.put(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "**updated** diary"},
+                headers=headers | {"If-Match": diary.headers["ETag"], "Idempotency-Key": "diary-replace"},
+            )
+            self.assertEqual(replace_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(replace_replay.json(), replaced.json())
+            stale = client.put(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "stale"},
+                headers=headers | {"If-Match": diary.headers["ETag"]},
+            )
+            self.assertEqual(stale.status_code, 412)
+            patched_diary = client.patch(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "**patched** diary"},
+                headers=headers | {"If-Match": replaced.headers["ETag"], "Idempotency-Key": "diary-patch"},
+            )
+            patch_replay = client.patch(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "**patched** diary"},
+                headers=headers | {"If-Match": replaced.headers["ETag"], "Idempotency-Key": "diary-patch"},
+            )
+            self.assertEqual(patch_replay.headers["Idempotent-Replay"], "true")
+            self.assertEqual(patch_replay.json(), patched_diary.json())
+            stale = client.patch(
+                "/api/bot/v1/diary/2026-12-03",
+                json={"content": "stale"},
+                headers=headers | {"If-Match": replaced.headers["ETag"]},
+            )
+            self.assertEqual(stale.status_code, 412)
+
+        state = read_state()
+        self.assertFalse(state["routineLogs"]["2026-12-03"]["routine_seed"])
+        self.assertEqual(state["healthWeeks"]["2026-W49"]["summary"], "more movement")
+        self.assertEqual(state["weeklyNotes"]["2026-W49"]["text"], "bot weekly note")
+        self.assertEqual(len(state["diaries"]["2026-12-03"]), 2)
+        self.assertEqual(state["inbody"][0]["metrics"]["weightKg"], 70.4)
+        with db.SessionLocal() as session:
+            audits = list(session.scalars(select(db.AuditLog).where(db.AuditLog.actor_name == "health-coach")))
+            for entity_type in ("routine_log", "inbody", "health_week", "weekly_note", "diary"):
+                entry = next(row for row in audits if row.entity_type == entity_type)
+                self.assertEqual(entry.actor_type, "bot")
+                self.assertTrue(entry.changed_fields)
+                self.assertTrue(all(isinstance(field, str) for field in entry.changed_fields))
+                self.assertNotIn("**bot** diary", str(entry.changed_fields))
+
+    def test_bot_token_listing_is_read_only_and_contains_no_secret_fields(self) -> None:
+        from scripts.manage_bot_tokens import AVAILABLE_SCOPES
+
+        self.assertTrue(ALL_SCOPES.issubset(AVAILABLE_SCOPES))
+        with self as client:
+            response = client.get("/api/bot-tokens")
+        self.assertEqual(response.status_code, 200)
+        tokens = response.json()
+        self.assertEqual({row["name"] for row in tokens}, {"health-coach", "briefing-reader", "no-scope", "retired-bot"})
+        self.assertTrue(all(row["expires_at"] is None for row in tokens))
+        self.assertFalse(next(row for row in tokens if row["name"] == "health-coach")["revoked"])
+        self.assertTrue(next(row for row in tokens if row["name"] == "retired-bot")["revoked"])
+        expected_fields = {"name", "scopes", "created_at", "last_used_at", "expires_at", "revoked", "revoked_at"}
+        self.assertTrue(all(set(row) == expected_fields for row in tokens))
+        serialized = response.text
+        for secret_field in ("token_hash", "token_prefix", "token_secret", "lz_test-token-for-bot-api", "lz_retired_token_secret"):
+            self.assertNotIn(secret_field, serialized)
+
+    def test_new_route_range_and_iso_week_validation(self) -> None:
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        with self as client:
+            long_range = client.get(
+                "/api/bot/v1/routine-logs?from=2026-01-01&to=2026-04-04",
+                headers=headers,
+            )
+            self.assertEqual(long_range.status_code, 422)
+            invalid_week = client.get("/api/bot/v1/health-weeks/2026-W54", headers=headers)
+            self.assertEqual(invalid_week.status_code, 422)
 
 
 if __name__ == "__main__":
