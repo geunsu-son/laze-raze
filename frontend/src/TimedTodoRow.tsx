@@ -125,7 +125,7 @@ export function TimedTodoRow({
     </section>
     <section className="timed-todo-controls" onClick={(event) => event.stopPropagation()}>
       <nav className="timed-todo-actions" aria-label={todo.title + " 작업"}>
-        <Button label="메모 보기" icon={<MemoSvg />} isIconOnly variant="ghost" size="sm" isDisabled={!memo} onClick={(event) => { event.stopPropagation(); setMemoDraft(todo.memo); setMemoMode("preview"); setMemoDialogOpen(true); }} />
+        <Button label="메모 보기" icon={<MemoSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); setMemoDraft(todo.memo); setMemoMode("preview"); setMemoDialogOpen(true); }} />
         <Button label="수정" icon={<PencilSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); onEdit?.(); }} />
         <Button label="삭제" icon={<TrashSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); onDelete?.(); }} />
       </nav>
@@ -142,7 +142,7 @@ export function TimedTodoRow({
           <button type="button" className={memoMode === "edit" ? "is-selected" : ""} aria-pressed={memoMode === "edit"} onClick={() => setMemoMode("edit")}>편집</button>
         </div>
         {memoMode === "preview" ? <MarkdownPreview value={memoDraft} /> : <TextArea label="메모" isLabelHidden value={memoDraft} onChange={setMemoDraft} rows={14} />}
-        <footer className="dialog-actions"><Button label="닫기" variant="ghost" onClick={() => setMemoDialogOpen(false)} />{memoMode === "edit" && <Button label="저장" variant="primary" onClick={() => { onMemoSave?.(memoDraft); setMemoDialogOpen(false); }} />}</footer>
+        {memoMode === "edit" && <footer className="dialog-actions"><Button label="저장" variant="primary" onClick={() => { onMemoSave?.(memoDraft); setMemoDialogOpen(false); }} /></footer>}
       </section>
     </Dialog>}
   </article>;

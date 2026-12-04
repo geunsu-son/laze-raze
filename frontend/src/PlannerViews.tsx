@@ -618,7 +618,7 @@ function HealthRecordEditor({ date, initialKind, record, actions, onClose }: { d
         </section>}
         {kind === "workout" && <section className="health-editor-grid">
           <label className="planner-date-field">상태<select className="planner-date-control" value={status} onChange={(event) => setStatus(event.currentTarget.value as Workout["status"])}>{workoutStatuses.map((value) => <option key={value}>{value}</option>)}</select></label>
-          <label className="planner-date-field">운동 종류<select className="planner-date-control" value={workoutKind} onChange={(event) => setWorkoutKind(event.currentTarget.value as Workout["workoutKind"])}><option>와드</option><option>기타</option></select></label>
+          <label className="planner-date-field">운동 종류<select className="planner-date-control" value={workoutKind} onChange={(event) => setWorkoutKind(event.currentTarget.value as Workout["workoutKind"])}><option>와드</option><option>농구</option><option>기타</option></select></label>
         </section>}
         <TextInput label="제목" value={title} onChange={setTitle} isRequired />
         <TextArea label="내용" value={content} onChange={setContent} rows={3} />

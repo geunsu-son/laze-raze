@@ -79,7 +79,7 @@ export interface Meal extends HealthRecord {
 
 export interface Workout extends HealthRecord {
   status: "예정" | "완료" | "스킵";
-  workoutKind: "와드" | "기타";
+  workoutKind: "와드" | "농구" | "기타";
 }
 
 export interface InBody extends HealthRecord {

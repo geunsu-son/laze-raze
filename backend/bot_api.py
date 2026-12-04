@@ -150,7 +150,7 @@ class WorkoutCreate(StrictModel):
     content: str = ""
     comment: str = ""
     status: Literal["예정", "완료", "스킵"] = "예정"
-    workout_kind: Literal["와드", "기타"] = "기타"
+    workout_kind: Literal["와드", "농구", "기타"] = "기타"
     external_id: str | None = Field(default=None, max_length=255)
 
     @field_validator("title")
@@ -176,7 +176,7 @@ class WorkoutPatch(StrictModel):
     content: str | None = None
     comment: str | None = None
     status: Literal["예정", "완료", "스킵"] | None = None
-    workout_kind: Literal["와드", "기타"] | None = None
+    workout_kind: Literal["와드", "농구", "기타"] | None = None
 
     @field_validator("title")
     @classmethod

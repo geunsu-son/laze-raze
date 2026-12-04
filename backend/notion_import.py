@@ -345,7 +345,7 @@ def merge_notion_snapshot(state: dict[str, Any], snapshot: dict[str, Any]) -> di
         url = row["url"]
         kind = str(row.get("기록종류") or "")
         health_kinds[kind or "(없음)"] = health_kinds.get(kind or "(없음)", 0) + 1
-        title = str(row.get("이름") or kind or "").strip()
+        title = _notion_title(str(row.get("이름") or kind or ""))
         content = str(row.get("내용") or "")
         comment = str(row.get("코멘트") or "")
         categories = [str(value) for value in _json_list(row.get("구분"))]
@@ -374,7 +374,7 @@ def merge_notion_snapshot(state: dict[str, Any], snapshot: dict[str, Any]) -> di
                 preserved_existing["meals"] += 1
         elif kind == "운동":
             status = "스킵" if any(value in {"운동스킵", "운동건너뜀"} for value in categories) else "완료" if "운동완료" in categories else "예정"
-            workout_kind = "와드" if "와드" in title or "와드" in content else "기타"
+            workout_kind = "와드" if "와드" in title or "와드" in content else "농구" if "농구" in title or "농구" in content else "기타"
             if _upsert_external(result.setdefault("workouts", []), {**common, "status": status, "workoutKind": workout_kind}):
                 health_count["workouts"] += 1
             else:

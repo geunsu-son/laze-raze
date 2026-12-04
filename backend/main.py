@@ -525,7 +525,7 @@ def new_id(prefix: str) -> str:
 
 MEAL_TYPES = {"아침", "점심", "저녁", "간식"}
 WORKOUT_STATUSES = {"예정", "완료", "스킵"}
-WORKOUT_KINDS = {"와드", "기타"}
+WORKOUT_KINDS = {"와드", "농구", "기타"}
 HEALTH_COMMON_FIELDS = {"date", "time", "title", "content", "comment", "photos", "externalId", "source"}
 HEALTH_FIELDS = {
     "meals": HEALTH_COMMON_FIELDS | {"mealType", "kcal"},
@@ -597,7 +597,7 @@ def normalize_health_record(kind: str, payload: dict[str, Any], existing: dict[s
         if not isinstance(status, str) or status not in WORKOUT_STATUSES:
             raise HTTPException(status_code=422, detail="status는 예정, 완료, 스킵 중 하나여야 합니다.")
         if not isinstance(workout_kind, str) or workout_kind not in WORKOUT_KINDS:
-            raise HTTPException(status_code=422, detail="workoutKind은 와드 또는 기타여야 합니다.")
+            raise HTTPException(status_code=422, detail="workoutKind은 와드, 농구 또는 기타여야 합니다.")
         normalized.update({"status": status, "workoutKind": workout_kind})
     else:
         metrics = item.get("metrics")
