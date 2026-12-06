@@ -16,7 +16,6 @@ export interface Tag {
 export interface Todo {
   id: string;
   title: string;
-  kind: "schedule" | "task";
   date?: string | null;
   startTime?: string | null;
   durationMin?: number | null;
@@ -75,6 +74,14 @@ export interface HealthRecord {
 export interface Meal extends HealthRecord {
   mealType: "아침" | "점심" | "저녁" | "간식";
   kcal: number | null;
+  items: MealItem[];
+}
+
+export interface MealItem {
+  id: string;
+  name: string | null;
+  kcal: number | null;
+  kind: "food" | "adjustment";
 }
 
 export interface Workout extends HealthRecord {

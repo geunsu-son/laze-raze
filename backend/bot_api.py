@@ -33,7 +33,6 @@ class StrictModel(BaseModel):
 
 class TodoCreate(StrictModel):
     title: str = Field(min_length=1, max_length=500)
-    kind: Literal["schedule", "task"] = "task"
     date: Date | None = None
     start_time: Time | None = None
     duration_min: int | None = Field(default=None, ge=1, le=1440)
@@ -62,7 +61,6 @@ class TodoCreate(StrictModel):
 
 class TodoPatch(StrictModel):
     title: str | None = Field(default=None, min_length=1, max_length=500)
-    kind: Literal["schedule", "task"] | None = None
     date: Date | None = None
     start_time: Time | None = None
     duration_min: int | None = Field(default=None, ge=1, le=1440)
@@ -327,7 +325,6 @@ def _todo(row: db.Todo) -> dict[str, Any]:
     item = {
         "id": row.id,
         "title": row.title,
-        "kind": row.kind,
         "date": store.from_date(row.date),
         "startTime": store.from_time(row.start_time),
         "durationMin": row.duration_min,
@@ -499,7 +496,6 @@ def _todo_values(model: TodoCreate, principal: BotPrincipal, session: Session) -
         raise HTTPException(status_code=422, detail={"code": "DURATION_REQUIRES_TIME", "message": "durationMin을 지정하려면 startTime이 필요합니다."})
     return {
         "title": values["title"], "date": values["date"], "startTime": values["startTime"],
-        "kind": values["kind"],
         "durationMin": values["durationMin"], "important": values["important"], "memo": values["memo"],
         "done": values["done"], "tagIds": tag_ids, "primaryTagId": primary, "externalId": values["externalId"],
     }
@@ -509,14 +505,14 @@ def _create_todo(session: Session, principal: BotPrincipal, request: Request, va
     duplicate = session.scalar(select(db.Todo).where(db.Todo.source == principal.name, db.Todo.external_id == values["externalId"])) if values["externalId"] else None
     if duplicate:
         previous = _todo(duplicate)
-        fields = ("title", "kind", "date", "startTime", "durationMin", "important", "memo", "done", "tagIds", "primaryTagId")
+        fields = ("title", "date", "startTime", "durationMin", "important", "memo", "done", "tagIds", "primaryTagId")
         if any(previous.get(key) != _api_value(values.get(key)) for key in fields):
             raise HTTPException(status_code=409, detail={"code": "EXTERNAL_ID_CONFLICT", "message": "같은 externalId의 내용이 다릅니다. 기존 id로 PATCH하세요."})
         return previous, 200, _etag(duplicate.id, duplicate.version)
     now = db.utc_now_ms()
     row = db.Todo(
         id="todo_" + uuid.uuid4().hex,
-        title=values["title"], kind=values["kind"], date=values["date"], start_time=values["startTime"], duration_min=values["durationMin"],
+        title=values["title"], date=values["date"], start_time=values["startTime"], duration_min=values["durationMin"],
         done=values["done"], completed_at=now if values["done"] else None, important=values["important"], memo=values["memo"],
         primary_tag_id=values["primaryTagId"], source=principal.name, external_id=values["externalId"], source_metadata={},
         position=int(session.scalar(select(db.Todo.position).order_by(db.Todo.position.desc()).limit(1)) or -1) + 1,
@@ -533,7 +529,7 @@ def _create_todo(session: Session, principal: BotPrincipal, request: Request, va
 
 def _apply_todo_patch(session: Session, row: db.Todo, payload: TodoPatch, principal: BotPrincipal, request: Request) -> dict[str, Any]:
     values = payload.model_dump(by_alias=True, exclude_unset=True)
-    invalid_nulls = {"title", "kind", "important", "done", "memo", "tagIds"}
+    invalid_nulls = {"title", "important", "done", "memo", "tagIds"}
     if any(key in values and values[key] is None for key in invalid_nulls):
         raise HTTPException(status_code=422, detail={"code": "NULL_NOT_ALLOWED", "message": "이 필드는 null이 될 수 없습니다."})
     before = _todo(row)
@@ -562,8 +558,6 @@ def _apply_todo_patch(session: Session, row: db.Todo, payload: TodoPatch, princi
         return before
     if "title" in values:
         row.title = values["title"]
-    if "kind" in values:
-        row.kind = values["kind"]
     if "date" in values:
         row.date = values["date"]
     if "startTime" in values:

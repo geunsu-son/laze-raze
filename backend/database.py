@@ -41,14 +41,12 @@ class Todo(Base, Timestamped):
     __table_args__ = (
         CheckConstraint("duration_min IS NULL OR duration_min BETWEEN 1 AND 1440", name="ck_todos_duration_min"),
         CheckConstraint("start_time IS NOT NULL OR duration_min IS NULL", name="ck_todos_duration_requires_time"),
-        CheckConstraint("kind IN ('schedule', 'task')", name="ck_todos_kind"),
         Index("ix_todos_date_done_deleted", "date", "done", "deleted_at"),
         Index("ix_todos_updated_at", "updated_at"),
     )
 
     id: Mapped[str] = mapped_column(String(120), primary_key=True)
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="task", server_default="task")
     date: Mapped[Any | None] = mapped_column(Date, nullable=True)
     start_time: Mapped[Any | None] = mapped_column(Time, nullable=True)
     duration_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -165,6 +163,25 @@ class Meal(Base, HealthRecord):
 
     meal_type: Mapped[str] = mapped_column(String(20), nullable=False, default="간식")
     kcal: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    items: Mapped[list["MealItem"]] = relationship(back_populates="meal", cascade="all, delete-orphan", order_by="MealItem.position")
+
+
+class MealItem(Base, Timestamped):
+    __tablename__ = "meal_items"
+    __table_args__ = (
+        CheckConstraint("kind IN ('food', 'adjustment')", name="ck_meal_items_kind"),
+        CheckConstraint("kcal IS NULL OR kcal BETWEEN 0 AND 5000", name="ck_meal_items_kcal"),
+        CheckConstraint("(kind = 'food' AND name IS NOT NULL AND length(trim(name)) > 0) OR (kind = 'adjustment' AND name IS NULL AND kcal IS NOT NULL)", name="ck_meal_items_value"),
+        Index("ix_meal_items_meal_position", "meal_id", "position"),
+    )
+
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    meal_id: Mapped[str] = mapped_column(ForeignKey("meals.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    kcal: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, default="food")
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    meal: Mapped[Meal] = relationship(back_populates="items")
 
 
 class Workout(Base, HealthRecord):

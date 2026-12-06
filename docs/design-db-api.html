@@ -108,7 +108,7 @@
       <section class="section" id="schema">
         <h2>2. 제안 스키마</h2>
         <p>DB 컬럼은 <code>snake_case</code>, 기존 UI와 봇 API의 JSON은 호환성을 위해 <code>camelCase</code>를 유지합니다. 기본 PK는 기존 문자열 ID를 그대로 보존할 수 있는 <code>TEXT</code>입니다. 일반 mutable 행에는 <code>created_at</code>, <code>updated_at</code>, <code>version</code>; 복구 가능한 행에는 <code>deleted_at</code>을 둡니다.</p>
-        <p>할 일 분류는 <code>todos.kind TEXT NOT NULL</code>에 저장하며 값은 <code>schedule</code> 또는 <code>task</code>, 기본값은 <code>task</code>입니다. DB의 CHECK 제약과 API 검증이 두 값만 허용합니다.</p>
+        <p>할 일은 별도의 일정/할일 분류값을 저장하지 않습니다. 날짜에 연결하고 시작 시간을 입력하면 시간표에 표시하며, 시작 시간이 없으면 날짜별 할일 목록에 표시합니다.</p>
         <div class="callout pink"><strong>시간 규약:</strong> <code>date</code>는 KST 기준 <code>DATE</code>, <code>start_time</code>/기록 <code>time</code>은 <code>TIME</code>(로컬 벽시계 시각), 저장·수정 시각은 UTC epoch milliseconds 정수로 저장합니다. API에서는 <code>Asia/Seoul</code>을 적용해 RFC 3339 <code>+09:00</code> 값으로 반환합니다. SQLite의 timezone-aware <code>DATETIME</code>이 시간대를 강제하지 않으므로 저장 표현을 하나로 고정합니다.</div>
 
         <h3>핵심 엔티티와 열</h3>
@@ -140,7 +140,7 @@
             <tr><td><code>audit_log</code></td><td><code>id</code>, <code>actor_type</code>, <code>actor_name</code>, <code>action</code>, <code>entity_type</code>, <code>entity_id</code>, <code>version_before INTEGER NULL</code>, <code>version_after INTEGER NULL</code>, <code>changed_fields_json</code>, <code>request_id</code>, <code>occurred_at</code></td><td>append-only; <code>(entity_type, entity_id, occurred_at)</code>와 <code>(actor_name, occurred_at)</code> 인덱스. 민감 본문 원문은 저장하지 않음.</td></tr>
           </tbody>
         </table></div>
-        <p>기록 공통 열은 meals/workouts/inbody와 외부 입력을 추적합니다. <code>source</code>는 <code>ui</code>, <code>health-coach</code>, <code>notion</code> 같은 출처 이름이고 <code>external_id</code>는 해당 출처의 안정된 ID입니다. 일반 리소스는 <code>(source, external_id)</code>, routine log는 같은 루틴 안에서 중복을 막도록 <code>(routine_id, source, external_id)</code> unique 인덱스를 둡니다. NULL external ID는 여러 개 허용합니다. Notion은 읽기 전용이므로 DB가 Notion으로 다시 쓰지 않습니다. <code>notionEnd</code>, <code>notionKind</code>, <code>notionStatus</code> 및 알 수 없는 가져오기 속성은 <code>source_metadata</code> JSON에 원형을 보존합니다.</p>
+        <p>기록 공통 열은 meals/workouts/inbody와 외부 입력을 추적합니다. <code>source</code>는 <code>ui</code>, <code>health-coach</code>, <code>notion</code> 같은 출처 이름이고 <code>external_id</code>는 해당 출처의 안정된 ID입니다. 일반 리소스는 <code>(source, external_id)</code>, routine log는 같은 루틴 안에서 중복을 막도록 <code>(routine_id, source, external_id)</code> unique 인덱스를 둡니다. NULL external ID는 여러 개 허용합니다. Notion은 읽기 전용이므로 DB가 Notion으로 다시 쓰지 않습니다. <code>notionEnd</code>, <code>notionStatus</code> 및 알 수 없는 가져오기 속성은 <code>source_metadata</code> JSON에 원형을 보존합니다.</p>
         <p>사진 바이트는 SQLite에 넣지 않습니다. 기존 미디어 파일 경로와 <code>{id,url,name}</code> 메타데이터를 유지하고 DB 백업과 같은 시점에 사진 디렉터리도 백업합니다. 반복 조회·권한 분리가 필요해지기 전까지 사진 목록은 JSON 열로 둡니다.</p>
         <p class="small">삭제 규약: 사용자 기록은 <code>deleted_at</code>으로 소프트 삭제하고 기본 조회에서 제외합니다. 태그와 루틴은 보관 상태로 숨기되 참조·로그를 보존합니다. 영구 삭제는 확인된 관리자 보존 정책이 정해질 때까지 별도 관리 작업으로 제한합니다.</p>
       </section>
@@ -275,11 +275,10 @@
           </tbody>
         </table></div>
         <p>FastAPI 기본 OpenAPI 설정을 사용하므로 실행 후 <code>/docs</code> (Swagger UI), <code>/redoc</code>, <code>/openapi.json</code>이 자동 생성됩니다. 라우트·요청/응답 모델·검증 규칙을 구현과 함께 확인할 수 있습니다.</p>
-        <h3>삭제와 복원, 일정 구분</h3>
+        <h3>삭제와 복원</h3>
         <p><code>DELETE /todos/{id}</code>, <code>/meals/{id}</code>, <code>/workouts/{id}</code>, <code>/inbody/{id}</code>, <code>/diary/{id}</code>는 항목을 휴지통으로 이동하고 갱신된 항목과 <code>deletedAt</code>을 반환합니다. 각 경로에 <code>/restore</code>를 붙인 POST는 복원합니다. 각 리소스의 기존 <code>write:todos</code>, <code>write:meals</code>, <code>write:workouts</code>, <code>write:inbody</code>, <code>write:diary</code> scope를 그대로 사용하며 새 scope는 없습니다.</p>
         <p>삭제와 복원은 <code>If-Match</code>와 <code>Idempotency-Key</code>를 지원합니다. If-Match 누락은 428, 오래된 ETag는 412입니다. 이미 휴지통에 있는 항목을 다시 삭제하거나 활성 항목을 복원하면 200으로 현재 항목을 반환하고 버전과 감사 로그를 바꾸지 않습니다. 상태 변경은 봇 actor의 <code>delete</code>/<code>restore</code> 감사 로그를 남깁니다. 영구 삭제는 봇 API로 제공하지 않습니다.</p>
         <p>목록과 단건 조회는 기본적으로 휴지통 항목을 제외합니다. <code>?includeDeleted=true</code>는 <code>deletedAt</code>과 함께 포함하며, 기본 단건 조회에서 휴지통 항목은 404입니다. 날짜·주간 요약도 삭제된 항목을 제외합니다. UI는 <code>GET /api/trash</code>로 목록을 읽고 <code>POST /api/trash/{type}/{id}/restore</code>로 복원하며, UI 삭제·복원 감사 actor type은 <code>ui</code>입니다.</p>
-        <p>Todo에는 <code>kind</code> (<code>schedule</code> 또는 <code>task</code>, 기본 <code>task</code>)가 있습니다. Notion <code>구분=일정</code>만 <code>schedule</code>로 변환하고 <code>높음</code>은 기존 중요 표시로 유지합니다. 마이그레이션은 source metadata의 notionKind를 기준으로 채우며 <code>updated_at</code>과 <code>version</code>을 바꾸지 않습니다.</p>
 
         <h3>요청 예시: 생성 후 부분 수정</h3>
         <pre><code>POST /api/bot/v1/todos
@@ -474,7 +473,7 @@ Content-Type: application/json
         <pre><code>.venv\\Scripts\\python.exe scripts\\migrate_planner_json.py --notion-snapshot data\\notion-2026-active.json</code></pre>
         <div class="phase"><b>1 · 기준선과 백업</b><div><code>planner.json</code>, 활성 Notion 페이지 스냅샷, <code>data/media/</code>를 timestamped backup으로 복사하고 각각 SHA-256을 기록합니다. Notion 스냅샷은 데이터베이스의 <code>active</code> 뷰에서 만든 URL 목록을 포함하며, 목록에 없는 archived/trash 페이지는 가져오지 않습니다. 원본 파일은 실행 전후 해시가 같아야 합니다.</div></div>
         <div class="phase"><b>2 · 2026년 데이터 병합</b><div>빈 <code>planner.sqlite3.migrating</code>에 Alembic revision을 적용하고 기존 JSON을 먼저 적재한 뒤, KST 날짜가 2026년인 활성 Notion 항목을 외부 ID 기준으로 보충합니다. 같은 ID가 이미 있으면 Laze/Raze의 기존 레코드를 덮지 않습니다. 프로젝트 DB 관계는 태그로 연결하고 식단·운동·인바디·주간 건강 브리핑을 각 컬렉션으로 분리합니다.</div></div>
-        <div class="phase"><b>3 · 종류별 변환</b><div>TODO DB의 <code>생각/메모</code>와 <code>할일/메모</code> 페이지는 일반 할 일이 아니라 날짜별 다이어리 메모로 넣습니다. <code>루틴</code> 페이지의 Markdown 체크박스는 routine log로 풀고, <code>할일</code>/<code>일정</code>/<code>공부</code> 등은 todo로 유지합니다. Notion 상태·분류·종료 날짜·첨부 참조 등 알 수 없는 추가 필드는 <code>source_metadata</code>에 보존합니다.</div></div>
+        <div class="phase"><b>3 · 원본 종류별 변환</b><div>TODO DB의 <code>생각/메모</code>와 <code>할일/메모</code> 페이지는 일반 할 일이 아니라 날짜별 다이어리 메모로 넣습니다. <code>루틴</code> 페이지의 Markdown 체크박스는 routine log로 풀고, <code>할일</code>/<code>일정</code>/<code>공부</code> 등은 todo로 유지합니다. Notion 종료 날짜·첨부 참조 등 알 수 없는 추가 필드는 <code>source_metadata</code>에 보존합니다.</div></div>
         <div class="phase"><b>4 · 마이그레이션 예외 처리</b><div>옛 <code>events</code> 컬렉션이 비어 있으면 0건으로 기록하고, 비어 있지 않거나 알 수 없는 구조가 있으면 임의로 버리지 않고 스크립트를 실패시켜 매핑을 정한 뒤 재실행합니다. 태그 이름 충돌, 중복 ID/externalId, 깨진 참조도 건너뛰지 않고 오류 보고서로 중단합니다.</div></div>
         <div class="phase"><b>5 · 자동 검증</b><div>컬렉션별 source/target 수, diary note 수, routine log 수, todo-tag 링크 수, prefs 한 행을 비교합니다. 모든 count 차이는 0이어야 합니다. <code>PRAGMA foreign_key_check</code> 결과 0행, <code>PRAGMA integrity_check</code> 결과 <code>ok</code>, 중복 unique 키 0건인지 확인하고 날짜별·사용자 지정 대표 레코드를 비교합니다. Notion <code>externalId</code>별 고유성도 확인합니다.</div></div>
         <div class="phase"><b>6 · 전환</b><div>쓰기 정지 상태에서 최종 백업/검증을 한 번 더 하고 새 DB를 공식 경로로 원자적으로 전환합니다. 첫 기동 후 읽기·쓰기 smoke check와 실제 UI에서 일정 범위를 비교합니다. 성공 기준이 모두 충족될 때까지 JSON 원본과 백업을 수정하거나 지우지 않습니다.</div></div>

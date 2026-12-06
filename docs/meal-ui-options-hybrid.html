@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>식단 기록 UI 제안 | Laze/Raze</title>
+  <style>
+    :root { color-scheme: light; --ink:#2B2422; --muted:#766A64; --line:#E7DFDC; --paper:#FFFDF9; --canvas:#FAF5EE; --pink:#D66B8A; --pink-soft:#F6E2E8; --green:#668B70; --green-soft:#E1ECE2; --amber:#B7794F; --amber-soft:#F3E4D9; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--canvas); color:var(--ink); font-family:"Noto Sans KR","Noto Sans",sans-serif; line-height:1.5; }
+    button { font:inherit; color:inherit; }
+    .shell { max-width:1120px; margin:0 auto; padding:44px 28px 64px; }
+    .eyebrow { color:var(--pink); font-size:12px; font-weight:750; letter-spacing:.08em; text-transform:uppercase; }
+    h1 { margin:8px 0 10px; font-size:clamp(26px,4vw,38px); line-height:1.2; letter-spacing:-.04em; }
+    .intro { max-width:720px; color:var(--muted); margin:0; }
+    .selected-decision { display:inline-flex; flex-wrap:wrap; gap:5px; align-items:center; margin:17px 0 2px; padding:9px 13px; border:1px solid #E5B4C3; border-radius:10px; background:var(--pink-soft); color:#6e3f4e; font-size:13px; }
+    .selected-decision strong { color:#9d4967; }
+    .context { display:flex; flex-wrap:wrap; gap:8px; margin:22px 0 28px; }
+    .pill { border:1px solid var(--line); border-radius:999px; background:var(--paper); padding:6px 11px; font-size:12px; color:var(--muted); }
+    .pill strong { color:var(--ink); }
+    .chooser { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:18px; }
+    .choice { text-align:left; border:1px solid var(--line); background:var(--paper); padding:15px 16px; border-radius:14px; cursor:pointer; transition:border-color .15s,background .15s; }
+    .choice:hover { border-color:#d5a0b0; }
+    .choice[aria-pressed="true"] { border:2px solid var(--pink); padding:14px 15px; background:#fff9fb; }
+    .choice-top { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .choice b { font-size:14px; }
+    .choice small { display:block; color:var(--muted); margin-top:4px; }
+    .recommended { color:#a34a68; background:var(--pink-soft); border-radius:999px; padding:3px 8px; font-size:10px; font-weight:750; white-space:nowrap; }
+    .workspace { display:grid; grid-template-columns:minmax(0,1.18fr) minmax(300px,.82fr); gap:16px; align-items:start; }
+    .preview-wrap,.details { border:1px solid var(--line); border-radius:18px; background:var(--paper); }
+    .preview-wrap { padding:20px; }
+    .section-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:15px; }
+    .section-head h2,.details h2 { margin:0; font-size:17px; letter-spacing:-.02em; }
+    .section-head p { margin:3px 0 0; color:var(--muted); font-size:12px; }
+    .demo-label { font-size:11px; color:var(--muted); border:1px solid var(--line); border-radius:999px; padding:4px 9px; white-space:nowrap; }
+    .app-card { border:1px solid var(--line); border-radius:15px; padding:15px; background:#fff; }
+    .app-title-row { display:flex; justify-content:space-between; gap:10px; align-items:center; margin-bottom:10px; }
+    .app-title-row h3 { margin:0; font-size:16px; }
+    .add { border:0; background:#f1eeeb; border-radius:9px; padding:7px 11px; font-size:12px; }
+    .meal-group + .meal-group { margin-top:12px; }
+    .meal-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; }
+    .meal-name { display:inline-flex; align-items:center; border-radius:7px; padding:3px 8px; color:#526e59; background:var(--green-soft); font-size:12px; font-weight:750; }
+    .meal-sum { color:var(--muted); font-size:11px; }
+    .meal-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:10px; align-items:center; padding:10px 11px; border:1px solid var(--line); border-radius:11px; }
+    .meal-row + .meal-row { margin-top:6px; }
+    .meal-copy { min-width:0; }
+    .meal-copy strong { display:block; font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .meal-copy small { display:block; margin-top:2px; color:var(--muted); font-size:11px; }
+    .kcal { font-size:12px; font-weight:700; white-space:nowrap; }
+    .actions { color:#8b817e; font-size:11px; border-left:1px solid var(--line); padding-left:9px; white-space:nowrap; }
+    .current-note { margin-top:13px; padding:10px 12px; border-left:3px solid #c5b8b2; background:#f7f4f1; color:var(--muted); font-size:12px; }
+    .details { padding:20px; }
+    .details h2 { margin-bottom:7px; }
+    .details-intro { margin:0 0 17px; color:var(--muted); font-size:13px; }
+    .detail-list { display:grid; gap:13px; margin:0; }
+    .detail-list div { display:grid; grid-template-columns:86px minmax(0,1fr); gap:12px; padding-bottom:12px; border-bottom:1px solid var(--line); }
+    .detail-list div:last-child { padding-bottom:0; border-bottom:0; }
+    dt { color:var(--muted); font-size:12px; }
+    dd { margin:0; font-size:13px; }
+    .tradeoff { margin-top:17px; padding:12px 13px; border-radius:11px; background:var(--pink-soft); color:#6e3f4e; font-size:12px; }
+    .tradeoff b { display:block; margin-bottom:3px; }
+    .schema { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+    .schema h3 { margin:0 0 7px; font-size:12px; }
+    code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; color:#5f5856; }
+    .schema p { margin:0; color:var(--muted); font-size:12px; }
+    .foot { margin-top:18px; color:var(--muted); font-size:11px; }
+    .modal-section { margin-top:18px; }
+    .dialog-stage { position:relative; display:grid; min-height:570px; place-items:center; overflow:hidden; padding:14px; border:1px solid var(--line); border-radius:15px; background:#eee8e2; }
+    .dialog-underlay { position:absolute; inset:0; display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:18px; opacity:.5; }
+    .underlay-card { min-height:150px; border:1px solid #ddd4cf; border-radius:12px; background:var(--paper); }
+    .dialog-scrim { position:absolute; inset:0; background:rgba(43,36,34,.38); }
+    .mock-dialog { position:relative; z-index:1; display:flex; width:min(34rem,100%); max-height:min(86vh,760px); min-height:0; flex-direction:column; gap:14px; overflow:hidden; padding:16px; border:1px solid #e5dcd7; border-radius:12px; background:var(--paper); }
+    .mock-dialog-head { display:flex; flex:0 0 auto; align-items:center; justify-content:space-between; gap:12px; }
+    .mock-dialog-head h3 { margin:0; font-size:18px; }
+    .close { min-height:36px; padding:5px 10px; border:0; border-radius:8px; background:transparent; color:var(--muted); }
+    .mock-form { display:grid; min-height:0; gap:11px; overflow:auto; overscroll-behavior:contain; }
+    .mock-field { display:grid; min-width:0; gap:4px; color:var(--ink); font-size:13px; font-weight:600; }
+    .mock-control { width:100%; min-width:0; min-height:40px; padding:7px 11px; border:1px solid #D6C7C1; border-radius:8px; background:var(--paper); color:var(--ink); font:inherit; font-size:13px; font-weight:400; }
+    .helper-note { margin:-5px 0 0; color:var(--muted); font-size:11px; font-weight:400; }
+    .mock-area { min-height:56px; resize:vertical; line-height:1.4; }
+    .mock-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    .mock-upload { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 11px; border:1px dashed #D6C7C1; border-radius:8px; color:var(--muted); font-size:12px; }
+    .food-list { display:grid; gap:7px; }
+    .food-line { display:grid; grid-template-columns:minmax(0,1fr) 88px; gap:8px; }
+    .food-total { display:flex; justify-content:space-between; padding-top:8px; border-top:1px solid var(--line); font-size:12px; font-weight:700; }
+    .mock-actions { display:flex; flex:0 0 auto; justify-content:flex-end; gap:7px; padding-top:8px; border-top:1px solid var(--line); background:var(--paper); }
+    .mock-actions button { min-height:36px; padding:6px 13px; border:0; border-radius:8px; background:transparent; font:inherit; font-size:13px; }
+    .mock-actions .save { background:var(--pink); color:#fff; font-weight:650; }
+    @media (max-width:760px) { .shell { padding:28px 16px 42px; } .chooser { grid-template-columns:1fr; } .choice { padding:12px 14px; } .choice[aria-pressed="true"] { padding:11px 13px; } .workspace { grid-template-columns:1fr; } .preview-wrap,.details { padding:16px; } .dialog-stage { min-height:540px; padding:8px; } .mock-dialog { padding:14px; gap:11px; } }
+    @media (max-width:420px) { .meal-row { grid-template-columns:minmax(0,1fr) auto; gap:5px 8px; } .kcal { grid-column:2; grid-row:1; } .actions { grid-column:1 / -1; border:0; border-top:1px solid var(--line); padding:6px 0 0; text-align:right; } .detail-list div { grid-template-columns:72px minmax(0,1fr); } .mock-grid { grid-template-columns:1fr; } .dialog-stage { padding:5px; } .mock-dialog { padding:12px; } }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="eyebrow">Laze/Raze · UI 제안</div>
+      <h1>식단 기록, 더 간결하게 보기</h1>
+      <div class="selected-decision"><strong>검토할 안: 통합안</strong><span>2안의 메뉴 나열 + 3안의 음식별 저장</span></div>
+      <p class="intro">끼니 이름 반복은 없애고, 화면에서는 메뉴와 총 kcal를 간결하게 보여주며, 저장 데이터는 음식 항목별로 정리하는 통합안을 살펴봅니다.</p>
+      <div class="context"><span class="pill"><strong>표현</strong> 끼니 라벨 + 메뉴 목록 + 총 kcal</span><span class="pill"><strong>저장</strong> 음식 항목별 이름·kcal</span><span class="pill">모바일 카드와 수정 모달</span></div>
+    </header>
+
+    <nav class="chooser" aria-label="식단 UI 제안 선택">
+      <button class="choice" type="button" data-option="1" aria-pressed="false"><span class="choice-top"><b>간단안 · 메뉴 한 칸</b></span><small>메뉴를 한 줄로 입력 · DB 변경 없음</small></button>
+      <button class="choice" type="button" data-option="2" aria-pressed="true"><span class="choice-top"><b>통합안 · 메뉴 + 음식별 데이터</b><span class="recommended">선택안</span></span><small>카드에는 메뉴와 합계 · 저장은 항목별</small></button>
+    </nav>
+
+    <section class="workspace" aria-live="polite">
+      <section class="preview-wrap" aria-label="선택안 식단 카드 미리보기">
+        <header class="section-head"><div><h2>오늘 건강</h2><p>선택한 방식의 모바일 식단 카드 예시</p></div><span class="demo-label">미리보기</span></header>
+        <div id="preview" class="app-card"></div>
+        <section class="modal-section" aria-label="선택안 수정 모달 미리보기">
+          <header class="section-head"><div><h2>식단 수정 모달</h2><p>현재 사이트의 건강 기록 편집 모달 구성과 스타일을 반영</p></div><span class="demo-label">모달 시안</span></header>
+          <div class="dialog-stage"><div class="dialog-underlay" aria-hidden="true"><div class="underlay-card"></div><div class="underlay-card"></div><div class="underlay-card"></div><div class="underlay-card"></div></div><div class="dialog-scrim" aria-hidden="true"></div><div id="modal" class="mock-dialog" role="dialog" aria-label="건강 기록 수정 미리보기"></div></div>
+        </section>
+      </section>
+      <aside class="details" aria-label="선택안 상세 내용">
+        <div id="detail"></div>
+      </aside>
+    </section>
+    <p class="foot">기준 코드: <code>Meal</code>은 HealthRecord의 내용·코멘트 필드를 함께 씁니다. 읽기 전용 DB 집계에서 활성 식단 234건 중 내용 234건이 비어 있지 않고 코멘트 1건이 확인됐습니다. 두 입력은 모달에서 제거하되 DB 값을 보존하는 안을 권장합니다. 실제 앱과 DB는 변경하지 않았습니다.</p>
+  </main>
+  <script>
+    const options = {
+      "1": {
+        title: "간단안 · 메뉴 한 칸",
+        intro: "제목 입력을 메뉴명으로 바꾸고, 끼니·시간·열량을 함께 표시합니다. 현재 DB 구조를 유지하는 가장 작은 변경입니다.",
+        rows: [["아침", "삶은 달걀", "09:10", "128 kcal"], ["점심", "쌈밥, 폭립, 연어샐러드…", "12:15", "800 kcal"]],
+        old: "기존 제목이 ‘아침식단’처럼 일반적인 기록은 자동으로 메뉴명으로 바꿀 수 없습니다. 기존 값을 유지해 두고 사용자가 편집할 때 메뉴명으로 바꿉니다.",
+        fields: "변경 없음. mealType + title + time + kcal를 그대로 사용합니다.",
+        migration: "없음",
+        tradeoff: "구현이 가장 간단합니다. 음식별 kcal와 미확인 열량을 따로 저장하거나 분석할 수는 없습니다."
+      },
+      "2": {
+        title: "통합안 · 메뉴 요약 + 음식별 저장",
+        intro: "한 끼에 음식 항목을 여러 개 저장하되, 카드에서는 이름을 쉼표로 나열하고 총 kcal만 보여줍니다. 음식별 kcal는 수정 모달에서 관리합니다.",
+        rows: [["아침", "삶은 달걀", "09:10", "128 kcal"], ["점심", "쌈밥, 폭립, 연어샐러드…", "12:15", "800 kcal"]],
+        old: "기존 각 Meal을 한 끼로 유지하고 제목·kcal를 음식 항목으로 옮깁니다. 기존 내용 234건과 코멘트 1건은 모달에서 숨기더라도 원본 필드에 보존합니다.",
+        fields: "meal_items에 음식명과 nullable kcal 저장. ‘기타 kcal’ 보정 행은 메뉴 목록에서 숨기고 합계에만 포함합니다.",
+        migration: "중간~큰 마이그레이션",
+        tradeoff: "표시는 간결하면서 음식별 분석이 가능합니다. 열량이 비어 있는 음식 수를 별도로 알려 총합이 부분 합계일 수 있음을 표시해야 합니다."
+      }
+    };
+    const preview = document.getElementById("preview");
+    const detail = document.getElementById("detail");
+    const modal = document.getElementById("modal");
+    function render(optionId) {
+      const item = options[optionId];
+      document.querySelectorAll(".choice").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.option === optionId)));
+      let groups = "";
+      item.rows.forEach((row) => {
+        groups += '<section class="meal-group"><header class="meal-head"><span class="meal-name">' + row[0] + '</span></header><div class="meal-row"><div class="meal-copy"><strong>' + row[1] + '</strong><small>' + row[2] + '</small></div><span class="kcal">' + row[3] + '</span><span class="actions">수정　삭제</span></div></section>';
+      });
+      const current = optionId === "1" ? '<p class="current-note">현재: 끼니 구획 ‘아침’ 아래 제목 ‘아침식단’이 반복되어 보입니다.</p>' : '';
+      preview.innerHTML = '<div class="app-title-row"><h3>식단</h3><button class="add" type="button">+ 기록</button></div>' + groups + current;
+      let mealFields = '';
+      const isHybrid = optionId === "2";
+      if (isHybrid) {
+        mealFields = '<section class="mock-field"><span>음식 항목</span><div class="food-list"><div class="food-line"><input class="mock-control" value="쌈밥" aria-label="음식 이름"><input class="mock-control" value="420" aria-label="쌈밥 열량"></div><div class="food-line"><input class="mock-control" value="폭립" aria-label="음식 이름"><input class="mock-control" value="260" aria-label="폭립 열량"></div><div class="food-line"><input class="mock-control" value="연어샐러드" aria-label="음식 이름"><input class="mock-control" value="" placeholder="미확인" aria-label="연어샐러드 열량"></div></div><button class="add" type="button">+ 음식</button><label class="mock-field"><span>기타 kcal</span><input class="mock-control" value="120" aria-label="기타 kcal"></label><p class="helper-note">기타 kcal은 메뉴 목록에 표시하지 않고 총합에만 더합니다. 모르는 음식 kcal은 비워 둡니다.</p><div class="food-total"><span>총 열량 · 미확인 1개</span><span>800 kcal</span></div></section>';
+      } else {
+        const menuLabel = "메뉴";
+        const menuControl = '<input class="mock-control" value="삶은 달걀" aria-label="메뉴">';
+        mealFields = '<label class="mock-field"><span>' + menuLabel + '</span>' + menuControl + '</label>';
+      }
+      const retentionNote = '<p class="helper-note">내용·코멘트 입력란은 제거하고, 저장된 기존 값은 보존합니다.</p>';
+      const dateValue = "2026-11-26";
+      const timeValue = isHybrid ? "12:15" : "09:10";
+      const mealValue = isHybrid ? "점심" : "아침";
+      const kcalValue = isHybrid ? "800" : "128";
+      const mealMeta = isHybrid
+        ? '<label class="mock-field"><span>끼니</span><select class="mock-control" aria-label="끼니"><option>' + mealValue + '</option></select></label>'
+        : '<div class="mock-grid"><label class="mock-field"><span>끼니</span><select class="mock-control" aria-label="끼니"><option>' + mealValue + '</option></select></label><label class="mock-field"><span>kcal</span><input class="mock-control" value="' + kcalValue + '" aria-label="kcal"></label></div>';
+      modal.innerHTML = '<header class="mock-dialog-head"><h3>건강 기록 수정</h3><button class="close" type="button">닫기</button></header><form class="mock-form"><label class="mock-field"><span>종류</span><select class="mock-control" aria-label="종류"><option>식단</option></select></label><div class="mock-grid"><label class="mock-field"><span>날짜</span><input class="mock-control" value="' + dateValue + '" aria-label="날짜"></label><label class="mock-field"><span>시간</span><input class="mock-control" value="' + timeValue + '" aria-label="시간"></label></div>' + mealMeta + mealFields + retentionNote + '<div class="mock-upload"><span>사진 추가</span><button class="add" type="button">파일 선택</button></div><footer class="mock-actions"><button type="button">취소</button><button class="save" type="button">저장</button></footer></form>';
+      detail.innerHTML = '<h2>' + item.title + '</h2><p class="details-intro">' + item.intro + '</p><dl class="detail-list"><div><dt>데이터 구조</dt><dd>' + item.fields + '</dd></div><div><dt>기존 기록</dt><dd>' + item.old + '</dd></div><div><dt>마이그레이션</dt><dd>' + item.migration + '</dd></div></dl><div class="tradeoff"><b>장점과 고려점</b>' + item.tradeoff + '</div><section class="schema"><h3>기록 예시</h3><p><code>[' + item.rows[0][0] + '] ' + item.rows[0][1] + ' · ' + item.rows[0][2] + ' · ' + item.rows[0][3] + '</code></p></section>';
+    }
+    document.querySelectorAll(".choice").forEach((button) => button.addEventListener("click", () => render(button.dataset.option)));
+    render("2");
+  </script>
+</body>
+</html>

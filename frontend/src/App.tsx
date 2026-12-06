@@ -221,7 +221,7 @@ export function usePlanner() {
     } : previous);
   });
 
-  const addTodo = async (fields: Pick<Todo, "title" | "important"> & Partial<Pick<Todo, "kind" | "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
+  const addTodo = async (fields: Pick<Todo, "title" | "important"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
     const created = await queuedRequest<Todo>("/api/todos", { method: "POST", body: JSON.stringify(fields) }).catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "할 일을 추가하지 못했습니다.");
       setSaveStatus("저장 실패");
@@ -256,8 +256,10 @@ export function usePlanner() {
   };
 
   const deleteTodo = (id: string) => {
+    if (!window.confirm("삭제하시겠습니까?\n할일은 휴지통으로 이동합니다.")) return false;
     setData((previous) => previous ? { ...previous, todos: previous.todos.filter((todo) => todo.id !== id) } : previous);
     void runRequest(`/api/todos/${encodeURIComponent(id)}`, "DELETE", {});
+    return true;
   };
 
   const addRoutine = async (name: string) => {
@@ -288,6 +290,7 @@ export function usePlanner() {
   };
 
   const deleteRoutine = (id: string) => {
+    if (!window.confirm("삭제하시겠습니까?")) return;
     setData((previous) => {
       if (!previous) return previous;
       const routineLogs = Object.fromEntries(Object.entries(previous.routineLogs).map(([date, logs]) => {
@@ -375,9 +378,12 @@ export function usePlanner() {
     }
   };
 
-  const removeHealthRecord = (collection: "meals" | "workouts" | "inbody", id: string) => runRequest(`/api/${collection}/${encodeURIComponent(id)}`, "DELETE", {}, () => {
-    setData((previous) => previous ? { ...previous, [collection]: previous[collection].filter((item) => item.id !== id) } as PlannerState : previous);
-  });
+  const removeHealthRecord = (collection: "meals" | "workouts" | "inbody", id: string) => {
+    if (!window.confirm("삭제하시겠습니까?\n기록은 휴지통으로 이동합니다.")) return;
+    return runRequest(`/api/${collection}/${encodeURIComponent(id)}`, "DELETE", {}, () => {
+      setData((previous) => previous ? { ...previous, [collection]: previous[collection].filter((item) => item.id !== id) } as PlannerState : previous);
+    });
+  };
 
   const restoreTrashItem = async (type: TrashItemType, id: string) => {
     const restored = await runRequest<{ ok: boolean }>(`/api/trash/${type}/${encodeURIComponent(id)}/restore`, "POST", {});
@@ -475,8 +481,8 @@ function Header({
   const date = data.prefs.date;
   const view = data.prefs.view;
   const today = todayKst();
-  const isMonthly = view === "monthly";
-  const isWeekView = view === "weekly" || view === "health";
+  const isMonthly = view === "monthly" || view === "health";
+  const isWeekView = view === "weekly";
   const periodWeek = isWeekView ? weekDates(date) : null;
   const weekEndLabel = periodWeek ? new Intl.DateTimeFormat("ko-KR", {
     timeZone: "Asia/Seoul",
@@ -496,8 +502,8 @@ function Header({
   const remaining = todayTodos.filter((todo) => !todo.done).length;
   const hidePetals = data.prefs.theme === "raze";
   const prevNext = (direction: -1 | 1) => {
-    if (data.prefs.view === "monthly") onPrefs({ date: shiftMonth(date, direction) });
-    else onPrefs({ date: shiftDate(date, direction * (["weekly", "health"].includes(data.prefs.view) ? 7 : 1)) });
+    if (isMonthly) onPrefs({ date: shiftMonth(date, direction) });
+    else onPrefs({ date: shiftDate(date, direction * (isWeekView ? 7 : 1)) });
   };
   return (
     <header className="topbar">
@@ -505,10 +511,12 @@ function Header({
         <div className="topbar-primary">
           <a className="brand" href="#" onClick={(event) => { event.preventDefault(); onCloseTrash(); onPrefs({ view: "daily" }); }}>Laze/Raze</a>
           <nav className="date-navigation" aria-label="기간 탐색">
-            <Button label="‹" aria-label={previousLabel} variant="ghost" size="sm" onClick={() => prevNext(-1)} />
-            <label className="date-label-picker"><span className="date-label date-label-full">{periodLabel}</span><span className="date-label date-label-compact">{compactPeriodLabel}</span><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
-            <Button label="›" aria-label={nextLabel} variant="ghost" size="sm" onClick={() => prevNext(1)} />
-            <Button label={jumpLabel} size="sm" onClick={() => onPrefs({ date: today })} />
+            <span className="date-navigation-period">
+              <Button label="‹" aria-label={previousLabel} variant="ghost" size="sm" onClick={() => prevNext(-1)} />
+              <label className="date-label-picker"><span className="date-label date-label-full">{periodLabel}</span><span className="date-label date-label-compact">{compactPeriodLabel}</span><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
+              <Button label="›" aria-label={nextLabel} variant="ghost" size="sm" onClick={() => prevNext(1)} />
+            </span>
+            <Button className="date-navigation-jump" label={jumpLabel} size="sm" onClick={() => onPrefs({ date: today })} />
           </nav>
         </div>
         <div className="desktop-view-tabs">

@@ -528,7 +528,7 @@ WORKOUT_STATUSES = {"예정", "완료", "스킵"}
 WORKOUT_KINDS = {"와드", "농구", "기타"}
 HEALTH_COMMON_FIELDS = {"date", "time", "title", "content", "comment", "photos", "externalId", "source"}
 HEALTH_FIELDS = {
-    "meals": HEALTH_COMMON_FIELDS | {"mealType", "kcal"},
+    "meals": HEALTH_COMMON_FIELDS | {"mealType", "kcal", "items"},
     "workouts": HEALTH_COMMON_FIELDS | {"status", "workoutKind"},
     "inbody": HEALTH_COMMON_FIELDS | {"metrics"},
 }
@@ -585,12 +585,48 @@ def normalize_health_record(kind: str, payload: dict[str, Any], existing: dict[s
     }
     if kind == "meals":
         meal_type = item.get("mealType", "간식")
-        kcal = item.get("kcal")
         if not isinstance(meal_type, str) or meal_type not in MEAL_TYPES:
             raise HTTPException(status_code=422, detail="mealType은 아침, 점심, 저녁, 간식 중 하나여야 합니다.")
-        if kcal is not None and (isinstance(kcal, bool) or not isinstance(kcal, int) or not 0 <= kcal <= 5000):
-            raise HTTPException(status_code=422, detail="kcal은 0~5000 정수 또는 null이어야 합니다.")
-        normalized.update({"mealType": meal_type, "kcal": kcal})
+        meal_items = item.get("items")
+        if meal_items is None:
+            meal_items = [{"id": f"{normalized['id']}:food:1", "name": title.strip(), "kcal": item.get("kcal"), "kind": "food"}]
+        if not isinstance(meal_items, list) or not meal_items:
+            raise HTTPException(status_code=422, detail="식단에는 음식 항목이 하나 이상 필요합니다.")
+        normalized_items = []
+        for position, meal_item in enumerate(meal_items):
+            if not isinstance(meal_item, dict):
+                raise HTTPException(status_code=422, detail="식단 항목은 객체 배열이어야 합니다.")
+            meal_kind = meal_item.get("kind", "food")
+            name = meal_item.get("name")
+            kcal = meal_item.get("kcal")
+            if meal_kind not in {"food", "adjustment"}:
+                raise HTTPException(status_code=422, detail="식단 항목 종류는 food 또는 adjustment여야 합니다.")
+            if meal_kind == "food" and (not isinstance(name, str) or not name.strip()):
+                raise HTTPException(status_code=422, detail="음식 이름이 필요합니다.")
+            if meal_kind == "adjustment" and kcal is None:
+                raise HTTPException(status_code=422, detail="기타 kcal를 입력해야 합니다.")
+            if kcal is not None and (isinstance(kcal, bool) or not isinstance(kcal, int) or not 0 <= kcal <= 5000):
+                raise HTTPException(status_code=422, detail="항목 kcal은 0~5000 정수 또는 null이어야 합니다.")
+            meal_item_id = meal_item.get("id")
+            if meal_item_id is not None and (not isinstance(meal_item_id, str) or not meal_item_id.strip()):
+                raise HTTPException(status_code=422, detail="식단 항목 id는 비어 있지 않은 문자열이어야 합니다.")
+            normalized_items.append({
+                "id": meal_item_id or new_id("mealitem"),
+                "name": name.strip() if meal_kind == "food" else None,
+                "kcal": kcal,
+                "kind": meal_kind,
+                "position": position,
+            })
+        if len({entry["id"] for entry in normalized_items}) != len(normalized_items):
+            raise HTTPException(status_code=422, detail="식단 항목 id가 중복되었습니다.")
+        food_names = [entry["name"] for entry in normalized_items if entry["kind"] == "food"]
+        known_kcal = [entry["kcal"] for entry in normalized_items if entry["kcal"] is not None]
+        normalized.update({
+            "mealType": meal_type,
+            "items": normalized_items,
+            "title": ", ".join(food_names)[:500] or "식단",
+            "kcal": sum(known_kcal) if known_kcal else None,
+        })
     elif kind == "workouts":
         status = item.get("status", "예정")
         workout_kind = item.get("workoutKind", "기타")
@@ -720,7 +756,7 @@ def tag_name_exists(name: str, tags: list[dict[str, Any]], except_id: str | None
 def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
-    allowed = {"title", "kind", "date", "important", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
+    allowed = {"title", "date", "important", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
     if "important" in payload and not isinstance(payload["important"], bool):
         raise HTTPException(status_code=422, detail="중요 여부는 true 또는 false여야 합니다.")
 
@@ -729,8 +765,6 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         if item is None:
             raise HTTPException(status_code=404, detail="할 일을 찾을 수 없습니다.")
         changes = {key: value for key, value in payload.items() if key in allowed}
-        if "kind" in changes and changes["kind"] not in {"schedule", "task"}:
-            raise HTTPException(status_code=422, detail="kind은 schedule 또는 task여야 합니다.")
         if "important" not in changes and "priority" in changes:
             changes["important"] = normalize_important(legacy_priority=changes["priority"])
         changes.pop("priority", None)
@@ -816,7 +850,7 @@ def get_trash() -> list[dict[str, Any]]:
         for kind, model in models:
             for row in session.scalars(select(model).where(model.deleted_at.is_not(None))):
                 if kind == "todo":
-                    title, summary = row.title, "일정" if row.kind == "schedule" else ""
+                    title, summary = row.title, ""
                 elif kind == "meal":
                     title, summary = row.title, row.content or row.meal_type
                 elif kind == "workout":
@@ -1137,12 +1171,9 @@ def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="완료 여부는 true 또는 false여야 합니다.")
     if "important" in payload and not isinstance(payload["important"], bool):
         raise HTTPException(status_code=422, detail="중요 여부는 true 또는 false여야 합니다.")
-    kind = payload.get("kind", "task")
-    if kind not in {"schedule", "task"}:
-        raise HTTPException(status_code=422, detail="kind은 schedule 또는 task여야 합니다.")
     stamp = now_kst()
     todo = {
-        "id": new_id("todo"), "title": payload["title"].strip(), "kind": kind, "date": item_date,
+        "id": new_id("todo"), "title": payload["title"].strip(), "date": item_date,
         "startTime": start_time or None, "durationMin": duration,
         "important": normalize_important(payload.get("important"), payload.get("priority")),
         "memo": payload.get("memo", "") if isinstance(payload.get("memo", ""), str) else "",

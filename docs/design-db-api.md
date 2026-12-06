@@ -145,7 +145,7 @@ Content-Type: application/json
 
 목록·단건 조회는 기본적으로 휴지통 항목을 제외한다. `?includeDeleted=true`를 지정하면 `deletedAt`과 함께 포함하고, 휴지통 항목을 기본 단건 경로로 읽으면 404다. 날짜·주간 요약에서도 휴지통 항목은 제외한다. UI는 `GET /api/trash`와 `POST /api/trash/{todo|meal|workout|inbody|diary}/{id}/restore`를 사용한다. UI 삭제는 소프트 삭제이며 `actor_type=ui` 감사 로그를 남긴다.
 
-할 일의 `kind`는 `schedule` 또는 `task`이며 기본값은 `task`다. Notion 가져오기에서 `구분=일정`은 `schedule`, 나머지는 `task`로 저장한다. `높음`은 기존처럼 중요 표시로 처리되며 일정으로 분류하지 않는다. DB 마이그레이션은 `source_metadata.notionKind`가 `일정`인 행만 일정으로 바꾸고 `updated_at`과 `version`은 건드리지 않는다.
+할 일은 별도의 일정/할일 분류값을 저장하지 않는다. 날짜에 연결하고 시작 시간을 입력하면 시간표에 표시하며, 시작 시간이 없으면 날짜별 할일 목록에 표시한다. Notion의 원본 `구분`값은 일정 여부를 결정하는 데 사용하지 않는다.
 
 다이어리는 날짜마다 여러 UI 항목을 저장할 수 있다. 봇 PUT/PATCH는 토큰별 날짜 항목 하나를 다루므로 같은 날의 UI나 다른 봇 항목을 덮어쓰지 않는다. 모든 라우트는 동일한 SQLAlchemy 테이블을 사용하므로 봇 수정은 UI 상태에도 반영된다.
 

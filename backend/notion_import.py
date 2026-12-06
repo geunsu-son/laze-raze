@@ -21,6 +21,10 @@ def _notion_id(url: str, prefix: str) -> str:
     return f"{prefix}_notion_{compact}"
 
 
+def _notion_title(value: str) -> str:
+    return value.strip()
+
+
 def _json_list(value: Any) -> list[Any]:
     if isinstance(value, list):
         return value
@@ -284,7 +288,6 @@ def merge_notion_snapshot(state: dict[str, Any], snapshot: dict[str, Any]) -> di
         todo = {
             "id": _notion_id(url, "todo"),
             "title": title,
-            "kind": "schedule" if kind == "일정" else "task",
             "date": item_date,
             "startTime": start_time,
             "durationMin": duration,
@@ -295,7 +298,6 @@ def merge_notion_snapshot(state: dict[str, Any], snapshot: dict[str, Any]) -> di
             "primaryTagId": linked_tags[0] if linked_tags else None,
             "source": "notion",
             "externalId": url,
-            "notionKind": kind,
             "notionStatus": status,
             "notionEnd": end_value,
             "notionProjectUrls": relation_urls,

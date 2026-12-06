@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import uuid
 from contextvars import ContextVar
 from datetime import date as DateValue, datetime, time as TimeValue, timezone
@@ -218,7 +219,6 @@ def load_state(session: Session) -> dict[str, Any]:
             **({"source": row.source} if row.source != "ui" else {}),
             **({"externalId": row.external_id} if row.external_id else {}),
             **(row.source_metadata or {}),
-            "kind": row.kind,
         }
         if row.completed_at is None:
             item.pop("completedAt")
@@ -315,6 +315,88 @@ def load_state(session: Session) -> dict[str, Any]:
     }
 
 
+def _meal_item_values(row: dict[str, Any]) -> list[dict[str, Any]]:
+    items = row.get("items")
+    if not isinstance(items, list):
+        content = re.sub(r"<br\s*/?>", "\n", str(row.get("content") or ""), flags=re.IGNORECASE)
+        food_values: list[dict[str, Any]] = []
+        for line in content.splitlines():
+            line = re.sub(r"^\s*[-•*·]+\s*", "", line).strip()
+            if not line:
+                continue
+
+            parts: list[str] = []
+            start = 0
+            depth = 0
+            for index, char in enumerate(line):
+                if char in "([{" :
+                    depth += 1
+                elif char in ")]}":
+                    depth = max(0, depth - 1)
+                elif depth == 0 and (char == "+" or (char == "," and not (index > 0 and index + 1 < len(line) and line[index - 1].isdigit() and line[index + 1].isdigit()))):
+                    part = line[start:index].strip()
+                    if part:
+                        parts.append(part)
+                    start = index + 1
+            part = line[start:].strip()
+            if part:
+                parts.append(part)
+
+            for part in parts:
+                match = re.search(r"(?:\s*(?:약|\\?~|≈)\s*)?([\d,]+)\s*kcal(?:\s*\(([^)]*)\))?\s*$", part, re.IGNORECASE)
+                name = part
+                kcal = None
+                if match:
+                    name = part[:match.start()].rstrip(" \\~≈~")
+                    if match.group(2) and any(value in match.group(2) for value in ("공식", "공시")):
+                        kcal = int(match.group(1).replace(",", ""))
+                else:
+                    name = re.sub(r"\s*\\?~\s*[\d,]+\s*$", "", name)
+                name = re.sub(r"\s*(?:약|≈)\s*$", "", name).strip()
+                if name:
+                    food_values.append({"id": f"{row['id']}:food:{len(food_values) + 1}", "name": name, "kcal": kcal, "kind": "food"})
+
+        if not food_values:
+            name = row.get("title", "식단")
+            return [{"id": f"{row['id']}:food:1", "name": name, "kcal": row.get("kcal"), "kind": "food"}]
+
+        total_kcal = row.get("kcal")
+        verified_kcal = sum(item["kcal"] or 0 for item in food_values)
+        remaining_kcal = total_kcal - verified_kcal if isinstance(total_kcal, int) else None
+        if remaining_kcal is not None and remaining_kcal > 0:
+            food_values.append({"id": f"{row['id']}:adjustment:1", "name": None, "kcal": remaining_kcal, "kind": "adjustment"})
+        return food_values
+    values = []
+    for position, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind", "food")
+        values.append({
+            "id": item.get("id") or f"{row['id']}:{kind}:{position + 1}",
+            "name": item.get("name") if kind == "food" else None,
+            "kcal": item.get("kcal"),
+            "kind": kind,
+            "position": position,
+        })
+    return values
+
+
+def _replace_meal_items(session: Session, meal: Any, row: dict[str, Any]) -> None:
+    incoming = _meal_item_values(row)
+    incoming_ids = {item["id"] for item in incoming}
+    existing = {item.id: item for item in meal.items}
+    for item_id, item in existing.items():
+        if item_id not in incoming_ids:
+            session.delete(item)
+    for item in incoming:
+        current = existing.get(item["id"])
+        if current is None:
+            meal.items.append(db.MealItem(**item, meal_id=meal.id))
+        else:
+            for key in ("name", "kcal", "kind", "position"):
+                setattr(current, key, item.get(key, 0 if key == "position" else None))
+
+
 def _health_dict(row: Any, kind: str) -> dict[str, Any]:
     item: dict[str, Any] = {
         "id": row.id,
@@ -332,7 +414,8 @@ def _health_dict(row: Any, kind: str) -> dict[str, Any]:
         **(row.source_metadata or {}),
     }
     if kind == "meal":
-        item.update({"mealType": row.meal_type, "kcal": row.kcal})
+        meal_items = [{"id": entry.id, "name": entry.name, "kcal": entry.kcal, "kind": entry.kind} for entry in row.items]
+        item.update({"mealType": row.meal_type, "kcal": row.kcal, "items": meal_items})
     elif kind == "workout":
         item.update({"status": row.status, "workoutKind": row.workout_kind})
     else:
@@ -352,7 +435,7 @@ def _common_values(row: dict[str, Any], position: int = 0) -> dict[str, Any]:
         "photos": row.get("photos") if isinstance(row.get("photos"), list) else [],
         "external_id": _external_id(row),
         "source": _source(row),
-        "source_metadata": _extras(row, {"id", "date", "time", "title", "content", "comment", "photos", "externalId", "source", "createdAt", "updatedAt", "version", "mealType", "kcal", "status", "workoutKind", "metrics", "sourceMetadata"}),
+        "source_metadata": _extras(row, {"id", "date", "time", "title", "content", "comment", "photos", "externalId", "source", "createdAt", "updatedAt", "version", "mealType", "kcal", "items", "status", "workoutKind", "metrics", "sourceMetadata"}),
         "created_at": to_epoch_ms(row.get("createdAt")),
         "updated_at": to_epoch_ms(row.get("updatedAt", row.get("createdAt"))),
         "version": int(row.get("version", 1)),
@@ -408,7 +491,6 @@ def import_planner_state(session: Session, state: dict[str, Any]) -> None:
         todo = db.Todo(
             id=row["id"],
             title=row["title"],
-            kind=row.get("kind", "schedule" if row.get("notionKind") == "일정" else "task"),
             date=to_date(row.get("date"), nullable=True),
             start_time=to_time(row.get("startTime")),
             duration_min=row.get("durationMin"),
@@ -419,7 +501,7 @@ def import_planner_state(session: Session, state: dict[str, Any]) -> None:
             primary_tag_id=primary_tag_id,
             source=_source(row),
             external_id=_external_id(row),
-            source_metadata=_extras(row, {"id", "title", "kind", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
+            source_metadata=_extras(row, {"id", "title", "kind", "notionKind", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
             position=position,
             created_at=to_epoch_ms(row.get("createdAt")),
             updated_at=to_epoch_ms(row.get("updatedAt", row.get("createdAt"))),
@@ -473,6 +555,7 @@ def import_planner_state(session: Session, state: dict[str, Any]) -> None:
             common = _common_values(row, position)
             if model is db.Meal:
                 common.update({"meal_type": row.get("mealType", "간식"), "kcal": row.get("kcal")})
+                common["items"] = [db.MealItem(**item, meal_id=row["id"]) for item in _meal_item_values(row)]
             elif model is db.Workout:
                 common.update({"status": row.get("status", "예정"), "workout_kind": row.get("workoutKind", "기타")})
             else:
@@ -570,7 +653,6 @@ def _todo_values(row: dict[str, Any], position: int) -> dict[str, Any]:
     return {
         "id": row["id"],
         "title": row["title"],
-        "kind": row.get("kind", "task"),
         "date": to_date(row.get("date"), nullable=True),
         "start_time": to_time(row.get("startTime")),
         "duration_min": row.get("durationMin"),
@@ -581,7 +663,7 @@ def _todo_values(row: dict[str, Any], position: int) -> dict[str, Any]:
         "primary_tag_id": row.get("primaryTagId"),
         "source": _source(row),
         "external_id": _external_id(row),
-        "source_metadata": _metadata(row, {"id", "title", "kind", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
+        "source_metadata": _metadata(row, {"id", "title", "kind", "notionKind", "date", "startTime", "durationMin", "done", "completedAt", "important", "memo", "tagIds", "primaryTagId", "source", "externalId", "createdAt", "updatedAt", "version", "sourceMetadata"}),
         "position": position,
     }
 
@@ -651,7 +733,10 @@ def _save_rows(
             values["created_at"] = to_epoch_ms(row.get("createdAt"))
             values["updated_at"] = db.utc_now_ms()
             values["version"] = 1
-            session.add(model(**values))
+            created = model(**values)
+            if model is db.Meal:
+                _replace_meal_items(session, created, row)
+            session.add(created)
             changed = [key for key in row if key not in {"createdAt", "updatedAt", "version"}]
             add_audit(session, actor[0], actor[1], "create", entity_type, entity_id, None, 1, changed, actor[2])
             if model is db.Todo:
@@ -662,6 +747,9 @@ def _save_rows(
         old = before_by_id.get(entity_id, serializer(existing))
         changed_fields = _changed_fields(old, row)
         database_changed = any(getattr(existing, key) != value for key, value in values.items() if key not in {"id", "created_at", "source_metadata"})
+        if model is db.Meal:
+            current_items = [{"id": item.id, "name": item.name, "kcal": item.kcal, "kind": item.kind, "position": item.position} for item in existing.items]
+            database_changed = database_changed or current_items != _meal_item_values(row)
         if hasattr(existing, "source_metadata"):
             database_changed = database_changed or existing.source_metadata != values.get("source_metadata", existing.source_metadata)
         if model is db.Todo:
@@ -672,6 +760,8 @@ def _save_rows(
         for key, value in values.items():
             if key not in {"id", "created_at", "version", "deleted_at"}:
                 setattr(existing, key, value)
+        if model is db.Meal:
+            _replace_meal_items(session, existing, row)
         if hasattr(existing, "deleted_at") and existing.deleted_at is not None:
             existing.deleted_at = None
             action = "restore"
