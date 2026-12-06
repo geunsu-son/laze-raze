@@ -673,22 +673,26 @@ class BotApiTests(unittest.TestCase):
         self.assertEqual(next(row for row in week["days"] if row["date"] == "2026-12-03")["openTodos"], 0)
         self.assertEqual(next(row for row in week["days"] if row["date"] == "2026-12-03")["kcal"], 0)
 
-    def test_todo_kind_create_patch_read_validation_and_ui_trash_routes(self) -> None:
+    def test_todo_create_rejects_kind_and_ui_trash_routes(self) -> None:
         headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
         self._insert_trash_records()
         with self as client:
-            scheduled = client.post("/api/bot/v1/todos", json={"title": "행사", "kind": "schedule", "date": "2026-12-05"}, headers=headers)
-            task = client.post("/api/bot/v1/todos", json={"title": "정리"}, headers=headers)
-            invalid = client.post("/api/bot/v1/todos", json={"title": "잘못된 종류", "kind": "other"}, headers=headers)
-            self.assertEqual(scheduled.status_code, 201, scheduled.text)
-            self.assertEqual(scheduled.json()["kind"], "schedule")
-            self.assertEqual(task.json()["kind"], "task")
-            self.assertEqual(invalid.status_code, 422)
-            current = client.get(f"/api/bot/v1/todos/{scheduled.json()['id']}", headers=headers)
-            patched = client.patch(f"/api/bot/v1/todos/{scheduled.json()['id']}", json={"kind": "task"}, headers=headers | {"If-Match": current.headers["ETag"]})
-            self.assertEqual(patched.json()["kind"], "task")
-            invalid_patch = client.patch(f"/api/bot/v1/todos/{scheduled.json()['id']}", json={"kind": "other"}, headers=headers | {"If-Match": patched.headers["ETag"]})
-            self.assertEqual(invalid_patch.status_code, 422)
+            created = client.post("/api/bot/v1/todos", json={"title": "정리", "date": "2026-12-05"}, headers=headers)
+            rejected = client.post("/api/bot/v1/todos", json={"title": "행사", "kind": "schedule", "date": "2026-12-05"}, headers=headers)
+            self.assertEqual(created.status_code, 201, created.text)
+            self.assertNotIn("kind", created.json())
+            self.assertEqual(created.json()["title"], "정리")
+            self.assertEqual(created.json()["date"], "2026-12-05")
+            self.assertEqual(rejected.status_code, 422)
+            current = client.get(f"/api/bot/v1/todos/{created.json()['id']}", headers=headers)
+            self.assertEqual(current.status_code, 200, current.text)
+            self.assertNotIn("kind", current.json())
+            rejected_patch = client.patch(
+                f"/api/bot/v1/todos/{created.json()['id']}",
+                json={"kind": "task"},
+                headers=headers | {"If-Match": current.headers["ETag"]},
+            )
+            self.assertEqual(rejected_patch.status_code, 422)
 
             ui_delete = client.request("DELETE", "/api/todos/todo_seed", headers={"If-Match": '"todo_seed-v1"'})
             self.assertEqual(ui_delete.status_code, 200)
