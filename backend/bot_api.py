@@ -11,7 +11,7 @@ from datetime import date as Date, time as Time, timedelta
 from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -88,6 +88,13 @@ class TodoPatch(StrictModel):
         return value
 
 
+class MealItem(StrictModel):
+    id: str | None = None
+    name: str | None
+    kcal: StrictInt | None = Field(ge=0, le=5000)
+    kind: Literal["food", "adjustment"]
+
+
 class MealCreate(StrictModel):
     date: Date
     time: Time | None = None
@@ -96,6 +103,7 @@ class MealCreate(StrictModel):
     content: str = ""
     comment: str = ""
     kcal: int | None = Field(default=None, ge=0, le=5000)
+    items: list[MealItem] | None = Field(default=None, description="Food and adjustment items; kcal is the sum of known item values.")
     external_id: str | None = Field(default=None, max_length=255)
 
     @field_validator("title")
@@ -122,6 +130,7 @@ class MealPatch(StrictModel):
     content: str | None = None
     comment: str | None = None
     kcal: int | None = Field(default=None, ge=0, le=5000)
+    items: list[MealItem] | None = Field(default=None, description="Omit to retain items; provide a list to replace them, or [] to clear them.")
 
     @field_validator("title")
     @classmethod
@@ -594,11 +603,19 @@ def _health_model(kind: str) -> tuple[Any, str]:
 
 def _create_health_values(kind: str, model: BaseModel, principal: BotPrincipal) -> dict[str, Any]:
     values = model.model_dump(by_alias=True)
+    if kind == "meals" and "items" not in model.model_fields_set:
+        values.pop("items")
     return values | {"source": principal.name}
 
 
 def _health_create(session: Session, kind: str, values: dict[str, Any], principal: BotPrincipal, request: Request) -> tuple[dict[str, Any], int, str | None]:
     model, serializer_kind = _health_model(kind)
+    incoming_items = values.get("items")
+    if kind == "meals" and "items" in values:
+        if incoming_items is None:
+            raise HTTPException(status_code=422, detail="items must be a list")
+        normalized = _normalize_bot_meal_items(values)
+        values = values | {key: normalized[key] for key in ("items", "title", "kcal")}
     external_id = values.get("externalId")
     duplicate = session.scalar(select(model).where(model.source == principal.name, model.external_id == external_id)) if external_id else None
     if duplicate:
@@ -614,6 +631,15 @@ def _health_create(session: Session, kind: str, values: dict[str, Any], principa
             metrics = {key: value for key, value in metrics.items() if value is not None} or None
         if any(previous.get(key) != _api_value(metrics if kind == "inbody" and key == "metrics" else values.get(key)) for key in compare):
             raise HTTPException(status_code=409, detail={"code": "EXTERNAL_ID_CONFLICT", "message": "같은 externalId의 내용이 다릅니다. 기존 id로 PATCH하세요."})
+        if kind == "meals" and "items" in values:
+            incoming = incoming_items
+            existing = previous["items"]
+            if len(incoming) != len(existing) or any(
+                any(item.get(key) != saved.get(key) for key in ("name", "kcal", "kind"))
+                or (original.get("id") is not None and original["id"] != saved["id"])
+                for original, item, saved in zip(incoming, values["items"], existing)
+            ):
+                raise HTTPException(status_code=409, detail={"code": "EXTERNAL_ID_CONFLICT", "message": "같은 externalId의 내용이 다릅니다. 기존 id로 PATCH하세요."})
         return previous, 200, _etag(duplicate.id, duplicate.version)
     now = db.utc_now_ms()
     id_prefix = {"meals": "meal_", "workouts": "workout_", "inbody": "ib_"}[kind]
@@ -634,9 +660,19 @@ def _health_create(session: Session, kind: str, values: dict[str, Any], principa
     row = model(**common)
     session.add(row)
     session.flush()
+    if kind == "meals" and "items" in values:
+        store._replace_meal_items(session, row, {"id": row.id, "items": values["items"]})
+        session.flush()
+        session.expire(row, ["items"])
     _audit(session, principal, request, "create", kind.rstrip("s"), row.id, None, 1, list(values))
     value = _health(row, serializer_kind)
     return value, 201, _etag(row.id, row.version)
+
+
+def _normalize_bot_meal_items(values: dict[str, Any]) -> dict[str, Any]:
+    from backend.main import normalize_health_record
+
+    return normalize_health_record("meals", {key: _api_value(value) for key, value in values.items()})
 
 
 def _health_patch(session: Session, kind: str, item_id: str, payload: BaseModel, principal: BotPrincipal, request: Request, if_match: str | None) -> tuple[dict[str, Any], str]:
@@ -656,6 +692,9 @@ def _health_patch(session: Session, kind: str, item_id: str, payload: BaseModel,
     nullable = {"time", "kcal"} if kind == "meals" else {"time", "weightKg", "muscleKg", "fatPct"} if kind == "inbody" else {"time"}
     if any(key not in nullable and value is None for key, value in values.items()):
         raise HTTPException(status_code=422, detail={"code": "NULL_NOT_ALLOWED", "message": "이 필드는 null이 될 수 없습니다."})
+    if kind == "meals" and values.get("items"):
+        normalized = _normalize_bot_meal_items(before | values)
+        values.update({key: normalized[key] for key in ("items", "title", "kcal")})
     names = {"date": "date", "time": "time", "title": "title", "content": "content", "comment": "comment", "mealType": "meal_type", "kcal": "kcal", "status": "status", "workoutKind": "workout_kind", "weightKg": "weight_kg", "muscleKg": "muscle_kg", "fatPct": "fat_pct"}
     previous_metrics = before.get("metrics") or {}
     changed = [
@@ -668,10 +707,15 @@ def _health_patch(session: Session, kind: str, item_id: str, payload: BaseModel,
         return before, _etag(row.id, row.version)
     version_before = row.version
     for key, value in values.items():
-        setattr(row, names[key], value)
+        if key == "items":
+            store._replace_meal_items(session, row, {"id": row.id, "items": value})
+        else:
+            setattr(row, names[key], value)
     row.version += 1
     row.updated_at = db.utc_now_ms()
     session.flush()
+    if "items" in values:
+        session.expire(row, ["items"])
     _audit(session, principal, request, "update", kind.rstrip("s"), row.id, version_before, row.version, changed)
     return _health(row, serializer_kind), _etag(row.id, row.version)
 
@@ -869,7 +913,10 @@ def create_meal(
 ) -> dict[str, Any]:
     _scope(principal, "write:meals")
     values = _create_health_values("meals", payload, principal)
-    return _write(request, response, principal, payload.model_dump(by_alias=True), lambda session: _health_create(session, "meals", values, principal, request), idempotency_key)
+    request_values = payload.model_dump(by_alias=True)
+    if "items" not in payload.model_fields_set:
+        request_values.pop("items")
+    return _write(request, response, principal, request_values, lambda session: _health_create(session, "meals", values, principal, request), idempotency_key)
 
 
 @router.patch("/meals/{item_id}", summary="식사 기록 일부 수정")

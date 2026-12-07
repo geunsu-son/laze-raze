@@ -38,16 +38,27 @@ X-Laze-Token: <secret>
 Idempotency-Key: coach-2026-12-03-breakfast-01
 Content-Type: application/json
 
-{"date":"2026-12-03","time":"08:10","mealType":"아침","title":"오트밀","kcal":380,"externalId":"coach:breakfast:2026-12-03"}
+{"date":"2026-12-03","time":"18:30","mealType":"저녁","title":"한우리 세트","kcal":950,"items":[{"name":"불고기","kcal":600,"kind":"food"},{"name":"밥","kcal":250,"kind":"food"},{"name":null,"kcal":100,"kind":"adjustment"}]}
 ```
 
 ```json
 {
-  "id":"meal_…","date":"2026-12-03","time":"08:10","mealType":"아침",
-  "title":"오트밀","kcal":380,"source":"health-coach","externalId":"coach:breakfast:2026-12-03",
+  "id":"meal_…","date":"2026-12-03","time":"18:30","mealType":"저녁",
+  "title":"불고기, 밥","kcal":950,"source":"health-coach","externalId":null,
+  "items":[{"id":"mealitem_…","name":"불고기","kcal":600,"kind":"food"},{"id":"mealitem_…","name":"밥","kcal":250,"kind":"food"},{"id":"mealitem_…","name":null,"kcal":100,"kind":"adjustment"}],
   "version":1,"createdAt":"2026-12-03T08:10:00+09:00","updatedAt":"2026-12-03T08:10:00+09:00"
 }
 ```
+
+```http
+PATCH /api/bot/v1/meals/{id} HTTP/1.1
+If-Match: <현재 ETag>
+Content-Type: application/json
+
+{"items":[{"name":"불고기","kcal":600,"kind":"food"},{"name":"밥","kcal":250,"kind":"food"},{"name":null,"kcal":100,"kind":"adjustment"}]}
+```
+
+`items`의 `id`는 생략 가능하다. 음식의 `name`은 비어 있지 않은 문자열, `kcal`은 0~5000 정수 또는 null이다. 보정 항목은 `kind: "adjustment"`, `name: null`, 정수 `kcal`을 사용한다. 일반 식사 API와 같이 알려진 항목 kcal의 합이 식사 kcal가 되며 음식 이름을 합쳐 title을 만든다. 합계와 음식별 수치의 차이는 자동 계산하지 않으므로 위 예처럼 adjustment로 명시한다. 생성 시 items를 생략하면 기존 봇 동작을 유지한다. PATCH에서 items를 생략하면 기존 항목을 보존하고, 배열을 보내면 전체 교체하며, `[]`는 항목을 비운다(기존 kcal와 title은 별도 수정하지 않는 한 유지). 목록·단건 조회와 삭제된 항목 조회에도 items가 포함된다.
 
 ## 명확히 정할 질문
 

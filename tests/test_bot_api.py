@@ -171,6 +171,58 @@ class BotApiTests(unittest.TestCase):
         authenticated = bot_api.require_bot("lz_test-token-for-bot-api")
         self.assertEqual(authenticated.name, "health-coach")
 
+    def test_meal_items_round_trip(self) -> None:
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        path = "/api/bot/v1/meals"
+        items = [{"name": "불고기", "kcal": 600, "kind": "food"},
+                 {"name": "밥", "kcal": 250, "kind": "food"},
+                 {"name": None, "kcal": 100, "kind": "adjustment"}]
+        payload = {"date": "2026-12-03", "mealType": "저녁", "title": "한우리 세트", "kcal": 950, "items": items, "externalId": "meal-items-test"}
+        created = self.post(path, payload, headers | {"Idempotency-Key": "meal-items"})
+        self.assertEqual(created.status_code, 201, created.text)
+        meal = created.json()
+        self.assertEqual(meal["kcal"], 950)
+        self.assertEqual([(item["name"], item["kcal"], item["kind"]) for item in meal["items"]],
+                         [(item["name"], item["kcal"], item["kind"]) for item in items])
+        replay = self.post(path, payload, headers | {"Idempotency-Key": "meal-items"})
+        self.assertEqual(replay.json(), meal)
+        self.assertEqual(replay.headers["Idempotent-Replay"], "true")
+        self.assertEqual(self.post(path, payload, headers).status_code, 200)
+        changed_items = [items[0] | {"kcal": 599}, items[1], items[2] | {"kcal": 101}]
+        self.assertEqual(self.post(path, payload | {"items": changed_items}, headers).status_code, 409)
+        schemas = self.openapi["components"]["schemas"]
+        self.assertIn("items", schemas["MealCreate"]["properties"])
+        self.assertIn("items", schemas["MealPatch"]["properties"])
+        url = f"{path}/{meal['id']}"
+        self.assertEqual(self.get(url, headers).json()["items"], meal["items"])
+        self.assertEqual(self.get(path, headers).json()[0]["items"], meal["items"])
+        self.assertEqual(self.get("/api/meals?date=2026-12-03").json()[0]["items"], meal["items"])
+        updated = self.patch(url, {"comment": "메모"}, headers | {"If-Match": created.headers["ETag"]})
+        self.assertEqual(updated.json()["items"], meal["items"])
+        self.assertEqual(self.patch(url, {"items": []}, headers | {"If-Match": created.headers["ETag"]}).status_code, 412)
+        replacement = [{"name": "김밥", "kcal": 400, "kind": "food"}]
+        updated = self.patch(url, {"items": replacement}, headers | {"If-Match": updated.headers["ETag"]})
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["items"][0]["name"], "김밥")
+        self.assertEqual(updated.json()["kcal"], 400)
+        invalid = self.patch(url, {"items": [{"name": "김밥", "kcal": 400, "kind": "invalid"}]}, headers | {"If-Match": updated.headers["ETag"]})
+        self.assertEqual(invalid.status_code, 422)
+        cleared = self.patch(url, {"items": []}, headers | {"If-Match": updated.headers["ETag"]})
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        self.assertEqual(cleared.json()["items"], [])
+        self.assertEqual(self.get("/api/meals?date=2026-12-03").json()[0]["items"], [])
+        deleted = self.request("DELETE", url, headers=headers | {"If-Match": cleared.headers["ETag"]})
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(self.get(url + "?includeDeleted=true", headers).json()["items"], [])
+        self.assertEqual(self.get(path + "?includeDeleted=true", headers).json()[0]["items"], [])
+        with db.SessionLocal() as session:
+            logs = list(session.scalars(select(db.AuditLog).where(db.AuditLog.entity_id == meal["id"])))
+            self.assertTrue(any("items" in log.changed_fields for log in logs))
+
+        legacy = self.post(path, {"date": "2026-12-04", "title": "간식", "kcal": 120}, headers)
+        self.assertEqual(legacy.status_code, 201, legacy.text)
+        self.assertEqual(legacy.json()["items"], [])
+
     def test_create_idempotency_and_external_id_conflict(self) -> None:
         payload = bot_api.MealCreate.model_validate({"date": "2026-12-03", "time": "08:10", "mealType": "아침", "title": "오트밀", "kcal": 380, "externalId": "coach:breakfast:2026-12-03"})
         values = bot_api._create_health_values("meals", payload, self.principal)
