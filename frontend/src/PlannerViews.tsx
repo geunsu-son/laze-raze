@@ -213,7 +213,7 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, o
 
 function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, showTime = Boolean(todo.startTime), density = "comfortable", variant = "list", className = "", onTodoDragEnd }: { todo: Todo; actions: Actions; tags: Tag[]; allowDrag?: boolean; showDate?: boolean; showTime?: boolean; density?: "comfortable" | "compact"; variant?: "list" | "weekly"; className?: string; onTodoDragEnd?: (id: string) => void }) {
   const [editing, setEditing] = useState(false);
-  const canDrag = allowDrag && !todo.startTime && window.matchMedia("(min-width: 801px)").matches;
+  const canDrag = allowDrag && (variant === "weekly" || !todo.startTime) && window.matchMedia("(min-width: 801px)").matches;
   const onDragStart = (event: DragEvent<HTMLElement>) => {
     if (!canDrag) {
       event.preventDefault();
@@ -634,6 +634,7 @@ function HealthIconButton({ label, kind, onClick }: { label: string; kind: "edit
 
 function HealthSection({ data, actions, date }: { data: PlannerState; actions: Actions; date: string }) {
   const [editor, setEditor] = useState<{ kind: HealthKind; record?: HealthRecord } | null>(null);
+  const [choosingRecordKind, setChoosingRecordKind] = useState(false);
   const meals = data.meals.filter((meal) => meal.date === date);
   const workouts = data.workouts.filter((workout) => workout.date === date).sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
   const inbody = data.inbody.filter((record) => record.date === date);
@@ -644,7 +645,7 @@ function HealthSection({ data, actions, date }: { data: PlannerState; actions: A
   const targetPosition = Math.min(100, (baseline / scaleMax) * 100);
 
   return <>
-    <Panel title="오늘 건강" className="health-panel" id="daily-health" addLabel="+ 기록" onAdd={() => setEditor({ kind: "meal" })}>
+    <Panel title="오늘 건강" className="health-panel" id="daily-health" addLabel="+ 기록" onAdd={() => setChoosingRecordKind(true)}>
       <section className="health-kcal-summary"><strong>{totalKcal.toLocaleString("ko-KR")}</strong><small>/ {baseline.toLocaleString("ko-KR")} kcal</small><small className={totalKcal > baseline ? "health-kcal-over" : "health-kcal-remaining"}>{totalKcal > baseline ? `+${(totalKcal - baseline).toLocaleString("ko-KR")} 초과` : `남은 ${(baseline - totalKcal).toLocaleString("ko-KR")}`}</small></section>
       <section className={`health-progress${totalKcal > baseline ? " is-over" : ""}`} role="meter" aria-label="오늘 섭취 kcal" aria-valuemin={0} aria-valuemax={scaleMax} aria-valuenow={totalKcal} aria-valuetext={`${totalKcal} kcal, 목표 ${baseline} kcal`}><section className="health-progress-fill" style={{ width: `${intakePosition}%` }} /><span className="health-kcal-target" style={{ left: `${targetPosition}%` }} aria-hidden="true">🔥</span></section>
       <ul className="health-meal-grid">{mealTypes.map((mealType) => {
@@ -652,22 +653,23 @@ function HealthSection({ data, actions, date }: { data: PlannerState; actions: A
         return <li className="health-meal-slot" key={mealType}>
           <header className="health-meal-heading"><h3>{mealType}{entries.length > 1 ? ` ×${entries.length}` : ""}</h3></header>
           {entries.length ? <ul className="health-entry-list">{entries.map((meal) => <li className="health-entry-row" key={meal.id}>
-            <section className="health-entry-copy"><strong>{meal.items.filter((item) => item.kind === "food" && item.name).map((item) => item.name).join(", ") || "메뉴 미입력"}</strong>{meal.time && <small>{meal.time}</small>}{meal.items.some((item) => item.kind === "food" && item.kcal == null) && <small>열량 미확인 {meal.items.filter((item) => item.kind === "food" && item.kcal == null).length}개</small>}</section>
+            <section className="health-entry-copy"><strong>{meal.items.filter((item) => item.kind === "food" && item.name).map((item) => item.name).join(", ") || "메뉴 미입력"}</strong>{meal.time && <small>{meal.time}</small>}</section>
             <small className="health-entry-kcal">{meal.kcal == null ? "—" : `${meal.kcal.toLocaleString("ko-KR")} kcal`}</small>
             <section className="health-entry-actions"><HealthIconButton label={`${meal.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "meal", record: meal })} /><HealthIconButton label={`${meal.title} 삭제`} kind="delete" onClick={() => void actions.deleteMeal(meal.id)} /></section>
           </li>)}</ul> : <button type="button" className="health-empty-slot" onClick={() => setEditor({ kind: "meal" })}>+ 기록</button>}
         </li>;
-      })}</ul>
-      <section className="health-workouts-section">
-        <header className="health-subheading"><section className="health-subheading-copy"><h3>운동</h3>{workouts.length > 0 && <small>{workouts.length}건</small>}</section><Button label="+ 운동" size="sm" variant="secondary" onClick={() => setEditor({ kind: "workout" })} /></header>
-        {workouts.length ? <ul className="health-workout-list">{workouts.map((workout) => <li className={`health-workout-row${workout.status === "스킵" ? " is-skipped" : ""}`} key={workout.id}>
-          <section className="health-workout-copy"><strong>{workout.title}</strong><small>{[workout.time, workout.workoutKind].filter(Boolean).join(" · ")}</small>{workout.content && <small className="health-workout-detail">{workout.content}</small>}</section>
-          <section className="health-status-control" aria-label={`${workout.title} 상태`}>
+      })}
+        <li className="health-meal-slot health-workout-slot">
+          <header className="health-meal-heading"><h3>운동{workouts.length > 1 ? ` ×${workouts.length}` : ""}</h3></header>
+          {workouts.length > 0 && <ul className="health-workout-list">{workouts.map((workout) => <li className={`health-workout-row${workout.status === "스킵" ? " is-skipped" : ""}`} key={workout.id}>
+          <section className="health-workout-copy"><section className="health-workout-heading"><strong>{workout.title}</strong><section className="health-status-control" aria-label={`${workout.title} 상태`}>
             {workoutStatuses.map((status) => <button type="button" key={status} aria-pressed={workout.status === status} className={workout.status === status ? "is-selected" : ""} onClick={() => void actions.patchWorkout(workout.id, { status })}>{status}</button>)}
-          </section>
+          </section></section><small>{[workout.time, workout.workoutKind].filter(Boolean).join(" · ")}</small>{workout.content && <small className="health-workout-detail">{workout.content}</small>}</section>
           <section className="health-entry-actions"><HealthIconButton label={`${workout.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "workout", record: workout })} /><HealthIconButton label={`${workout.title} 삭제`} kind="delete" onClick={() => void actions.deleteWorkout(workout.id)} /></section>
-        </li>)}</ul> : <p className="health-empty-message">아직 운동 기록이 없습니다.</p>}
-      </section>
+          </li>)}</ul>}
+          <button type="button" className="health-empty-slot" onClick={() => setEditor({ kind: "workout" })}>+ 기록</button>
+        </li>
+      </ul>
       {inbody.length > 0 && <section className="health-inbody-section">
         <header className="health-subheading"><h3>인바디</h3></header>
         <ul className="health-entry-list">{inbody.map((record) => <li className="health-entry-row" key={record.id}>
@@ -676,6 +678,13 @@ function HealthSection({ data, actions, date }: { data: PlannerState; actions: A
         </li>)}</ul>
       </section>}
     </Panel>
+    {choosingRecordKind && <Dialog isOpen aria-label="건강 기록 종류 선택" onOpenChange={(open) => { if (!open) setChoosingRecordKind(false); }} width="min(24rem, calc(100vw - 2rem))" padding={4}>
+      <section className="editor-dialog-content health-record-kind-dialog">
+        <header className="dialog-heading"><h2>기록 추가</h2></header>
+        <section className="health-record-kind-options"><Button label="식단 기록" variant="secondary" onClick={() => { setChoosingRecordKind(false); setEditor({ kind: "meal" }); }} /><Button label="운동 기록" variant="secondary" onClick={() => { setChoosingRecordKind(false); setEditor({ kind: "workout" }); }} /></section>
+        <footer className="dialog-actions"><Button label="취소" variant="ghost" onClick={() => setChoosingRecordKind(false)} /></footer>
+      </section>
+    </Dialog>}
     {editor && <HealthRecordEditor date={date} initialKind={editor.kind} record={editor.record} actions={actions} onClose={() => setEditor(null)} />}
   </>;
 }
@@ -828,6 +837,7 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
   const dates = useMemo(() => weekDates(data.prefs.date), [data.prefs.date]);
   const key = isoWeekKey(data.prefs.date);
   const tags = data.tags;
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
   return <section className="view-page weekly-view">
     <h1 className="visually-hidden">주간 · {formatDate(dates[0])} — {formatDate(dates[6])}</h1>
     <section className="week-grid" aria-label="월요일부터 일요일까지 주간 달력">
@@ -837,7 +847,28 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
         const completionRate = todos.length ? Math.round((completedTodos / todos.length) * 100) : 0;
         const timed = todos.filter((todo) => Boolean(todo.startTime));
         const untimed = todos.filter((todo) => !todo.startTime);
-        return <section className={"week-day-cell " + (date === todayKst() ? "is-today " : "") + (date === data.prefs.date ? "is-selected" : "")} key={date}>
+        const handleDragOver = (event: DragEvent<HTMLElement>) => {
+          if (!window.matchMedia("(min-width: 801px)").matches || !draggingTodoId) return;
+          const dragged = data.todos.find((todo) => todo.id === draggingTodoId);
+          if (!dragged || dragged.date === date) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          setDropTarget(date);
+        };
+        const handleDragLeave = (event: DragEvent<HTMLElement>) => {
+          if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+          setDropTarget(null);
+        };
+        const handleDrop = (event: DragEvent<HTMLElement>) => {
+          if (!window.matchMedia("(min-width: 801px)").matches || !draggingTodoId) return;
+          event.preventDefault();
+          setDropTarget(null);
+          const id = draggingTodoId;
+          const dragged = data.todos.find((todo) => todo.id === id);
+          draggingTodoId = null;
+          if (dragged && dragged.date !== date) actions.patchTodo(id, { date });
+        };
+        return <section className={"week-day-cell " + (date === todayKst() ? "is-today " : "") + (date === data.prefs.date ? "is-selected " : "") + (dropTarget === date ? "is-drop-target" : "")} key={date} onDragEnter={handleDragOver} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
           <button type="button" className="week-day-header" onClick={() => actions.updatePrefs({ date, view: "daily" })}>
             <strong>{weekdays[index]} · {Number(date.slice(8))}</strong>
             <HealthMarkers data={data} date={date} />
@@ -845,8 +876,8 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
           </button>
           <section className="week-day-content">
             {todos.length ? <>
-              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime className="is-timed" />)}</section>}
-              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} density="compact" variant="weekly" showTime={false} className="is-untimed" />)}</section>}
+              {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} allowDrag density="compact" variant="weekly" showTime className="is-timed" />)}</section>}
+              {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} allowDrag density="compact" variant="weekly" showTime={false} className="is-untimed" />)}</section>}
             </> : <button type="button" className="week-empty-open" onClick={() => actions.updatePrefs({ date, view: "daily" })}>할일 없음</button>}
           </section>
         </section>;
@@ -1015,8 +1046,7 @@ export function HealthView({ data, actions }: { data: PlannerState; actions: Act
           {workouts.length ? <section className="health-workout-days">{dates.filter((date) => workouts.some((workout) => workout.date === date)).map((date) => <section className="health-workout-day" key={date}>
             <header className="health-subheading"><h3>{weekdays[dates.indexOf(date)]} · {Number(date.slice(8))}일</h3><HealthMarkers data={data} date={date} /></header>
             <ul className="health-workout-list">{workouts.filter((workout) => workout.date === date).map((workout) => <li className={`health-workout-row${workout.status === "스킵" ? " is-skipped" : ""}`} key={workout.id}>
-              <section className="health-workout-copy"><strong>{workout.title}</strong><small>{[workout.time, workout.workoutKind].filter(Boolean).join(" · ")}</small>{workout.content && <small className="health-workout-detail">{workout.content}</small>}</section>
-              <section className="health-status-control" aria-label={`${workout.title} 상태`}>{workoutStatuses.map((status) => <button type="button" key={status} aria-pressed={workout.status === status} className={workout.status === status ? "is-selected" : ""} onClick={() => void actions.patchWorkout(workout.id, { status })}>{status}</button>)}</section>
+              <section className="health-workout-copy"><section className="health-workout-heading"><strong>{workout.title}</strong><section className="health-status-control" aria-label={`${workout.title} 상태`}>{workoutStatuses.map((status) => <button type="button" key={status} aria-pressed={workout.status === status} className={workout.status === status ? "is-selected" : ""} onClick={() => void actions.patchWorkout(workout.id, { status })}>{status}</button>)}</section></section><small>{[workout.time, workout.workoutKind].filter(Boolean).join(" · ")}</small>{workout.content && <small className="health-workout-detail">{workout.content}</small>}</section>
               <section className="health-entry-actions"><HealthIconButton label={`${workout.title} 수정`} kind="edit" onClick={() => setEditor({ kind: "workout", date, record: workout })} /><HealthIconButton label={`${workout.title} 삭제`} kind="delete" onClick={() => void actions.deleteWorkout(workout.id)} /></section>
             </li>)}</ul>
           </section>)}</section> : <p className="health-empty-message">이번 주 운동 기록이 없습니다.</p>}
