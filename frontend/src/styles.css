@@ -515,7 +515,7 @@ html[data-planner-theme="raze"] .astryx-card {
 .todo-important-flame { display: none; width: 0.82rem; height: 0.82rem; fill: currentColor; }
 html[data-planner-theme="raze"] .todo-important-star { display: none; }
 html[data-planner-theme="raze"] .todo-important-flame { display: block; }
-.todo-memo-tooltip { display: none; position: absolute; z-index: 40; top: var(--todo-memo-top, calc(100% + 6px)); left: var(--todo-memo-left, 0); width: var(--todo-memo-width, max-content); max-width: calc(100vw - 1rem); box-sizing: border-box; transform: translateY(var(--todo-memo-shift, 0)); pointer-events: none; }
+.todo-memo-tooltip { display: none; position: absolute; z-index: 40; top: var(--todo-memo-top, calc(100% + 6px)); left: var(--todo-memo-left, 0); width: var(--todo-memo-width, max-content); max-width: calc(100vw - 1rem); box-sizing: border-box; padding: 0.55rem 0.7rem; border: 1px solid var(--color-border); border-radius: 0.65rem; background: var(--color-background-popover); color: var(--color-text-primary); font-size: 0.78rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; transform: translateY(var(--todo-memo-shift, 0)); pointer-events: none; }
 .timed-todo-row:hover > .todo-memo-tooltip,
 .timed-todo-row:has(.timed-todo-actions button:focus-visible) > .todo-memo-tooltip { display: block; }
 .daily-todos .timed-todo-row:hover,
@@ -526,6 +526,12 @@ html[data-planner-theme="raze"] .todo-important-flame { display: block; }
 .timed-todo-controls { gap: 0.15rem; margin-left: auto; }
 .daily-todos .timed-todo-row.is-comfortable { --timed-todo-action-size: 1.85rem; }
 .daily-todos .timed-todo-controls { align-self: center; margin-block: 0.1rem; }
+@media (min-width: 801px) {
+  .daily-todos .timed-todo-row.is-comfortable { --timed-todo-action-size: 1.65rem; gap: 0.35rem; padding: 0.55rem; }
+  .daily-todos .timed-todo-main { flex: 1 1 0; flex-wrap: nowrap; align-items: center; gap: 0.35rem; }
+  .daily-todos .timed-todo-copy { flex: 1 1 0; }
+  .daily-todos .timed-todo-tag { max-width: 4.5rem; }
+}
 .timed-todo-actions { justify-content: end; gap: 0.15rem; }
 .timed-todo-actions button { width: var(--timed-todo-action-size); min-width: var(--timed-todo-action-size); height: var(--timed-todo-action-size) !important; min-height: var(--timed-todo-action-size) !important; flex: 0 0 auto; padding: 0 !important; border-radius: 50%; background: var(--color-background-muted); color: var(--color-text-secondary); transition: background-color 120ms ease, color 120ms ease; }
 .timed-todo-actions button:hover,
@@ -592,6 +598,8 @@ html[data-planner-theme="raze"] .todo-important-flame { display: block; }
 .timed-todo-row.is-weekly .timed-todo-tag { max-width: 5rem; }
 .timed-todo-row.is-weekly .timed-todo-controls { flex-wrap: nowrap; gap: 0.1rem; }
 .timed-todo-row.is-weekly { --timed-todo-action-size: 1.3rem; }
+.timed-todo-row.is-weekly.is-list-draggable { cursor: grab; }
+.timed-todo-row.is-weekly.is-list-draggable:active { cursor: grabbing; }
 .timed-todo-row.is-weekly.is-untimed .timed-todo-time { display: none; }
 .timed-todo-row.is-gallery .timed-todo-time,
 .timed-todo-row.is-gallery .timed-todo-title { font-size: 0.9rem; }
@@ -723,19 +731,27 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .health-empty-slot { min-height: 2rem; border: 1px dashed var(--color-border); border-radius: 0.45rem; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 0.68rem; cursor: pointer; }
 .health-workouts-section,
 .health-inbody-section { display: grid; min-width: 0; gap: 0.25rem; }
-.health-workout-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.25rem; padding: 0.28rem 0; border-bottom: 1px solid var(--color-border); }
+.health-workout-row { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 0.25rem; padding: 0.28rem 0; border-bottom: 1px solid var(--color-border); }
 .health-workout-row:last-child { border-bottom: 0; }
 .health-workout-copy { display: grid; min-width: 0; gap: 0.08rem; }
+.health-workout-heading { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 0.35rem; }
+.health-workout-heading > strong { flex: 1 1 auto; min-width: 0; }
+.health-workout-heading .health-status-control { flex: 0 0 auto; }
 .health-workout-copy strong { overflow: hidden; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
 .health-workout-copy small { overflow: hidden; color: var(--color-text-secondary); font-size: 0.62rem; text-overflow: ellipsis; white-space: nowrap; }
-.health-workout-copy .health-workout-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.4; }
-.health-workout-row.is-skipped .health-workout-copy { opacity: 0.62; }
+.health-workout-copy .health-workout-detail { display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
+.health-workout-row.is-skipped .health-workout-copy > strong,
+.health-workout-row.is-skipped .health-workout-detail { opacity: 0.62; }
 .health-workout-row.is-skipped .health-workout-copy strong { text-decoration: line-through; }
 .health-status-control { display: flex; min-width: 0; align-items: center; gap: 0.05rem; padding: 0.1rem; border: 1px solid var(--color-border); border-radius: 0.55rem; }
 .health-status-control button { min-height: 1.65rem; padding: 0.2rem 0.3rem; border: 1px solid transparent; border-radius: 0.4rem; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 0.6rem; cursor: pointer; }
 .health-status-control button.is-selected { border-color: var(--planner-accent-secondary); background: var(--planner-accent-secondary); color: var(--color-background-surface); }
 .health-workout-row.is-skipped .health-status-control button.is-selected { border-color: var(--color-border); background: var(--color-border); color: var(--color-text-secondary); }
 .health-empty-message { margin: 0; padding: 0.25rem 0; color: var(--color-text-secondary); font-size: 0.68rem; }
+.health-workout-slot .health-workout-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.1rem; }
+.health-workout-slot { grid-column: 1 / -1; }
+.health-workout-slot .health-entry-actions { grid-column: 2; grid-row: 1; }
+.health-record-kind-options { display: grid; gap: 0.45rem; }
 .health-day-markers { display: inline-flex; width: auto; min-height: 0.5rem; align-items: center; gap: 0.2rem; margin: 0; color: var(--color-text-secondary); font-style: normal; vertical-align: middle; }
 .health-marker { display: inline-block; width: 0.38rem; height: 0.38rem; flex: 0 0 0.38rem; border-radius: 50%; background: var(--planner-accent-secondary); font-style: normal; }
 .health-marker.is-meal.is-over { background: var(--color-accent); }
@@ -788,7 +804,7 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .health-inbody-entry-heading > section { display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; }
 .health-inbody-entry-heading > section:first-child { justify-content: flex-start; flex-wrap: wrap; }
 .health-latest-label { color: var(--color-accent) !important; font-weight: 700; }
-.health-weekly-workouts .health-workout-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+.health-weekly-workouts .health-workout-row { grid-template-columns: minmax(0, 1fr) auto; }
 .health-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
 .health-editor-form .planner-date-field { display: grid; min-width: 0; gap: 0.25rem; color: var(--color-text-primary); font-size: 0.875rem; font-weight: 500; }
 .health-editor-form textarea { resize: none; }
@@ -845,6 +861,7 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
   text-align: left;
 }
 .week-day-cell:hover { border-color: var(--color-border-emphasized); background: var(--color-background-muted); }
+.week-day-cell.is-drop-target { outline: 2px dashed var(--color-accent); outline-offset: -2px; background: var(--color-accent-bg); }
 .week-day-cell.is-today { border-color: var(--color-accent); box-shadow: inset 0 0 0 1px var(--color-accent); }
 .week-day-cell.is-selected { box-shadow: inset 0 0 0 2px var(--color-accent); }
 .week-day-content { display: grid; align-content: start; gap: 0.35rem; }
@@ -1322,8 +1339,7 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
 @media (max-width: 800px) {
   .health-workout-row { grid-template-columns: minmax(0, 1fr) auto; }
   .health-workout-copy { grid-column: 1; grid-row: 1; }
-  .health-status-control { grid-column: 1; grid-row: 2; justify-self: start; }
-  .health-workout-row .health-entry-actions { grid-column: 2; grid-row: 1 / span 2; }
+  .health-workout-row .health-entry-actions { grid-column: 2; grid-row: 1; }
   .mobile-daily-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem; padding: 0.2rem; border: 1px solid var(--color-border); border-radius: 0.75rem; background: var(--color-background-surface); }
   .mobile-daily-toggle button { min-width: 0; min-height: 2.1rem; border: 1px solid transparent; border-radius: 0.55rem; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 0.78rem; font-weight: 600; }
   .mobile-daily-toggle button.is-selected { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); }
