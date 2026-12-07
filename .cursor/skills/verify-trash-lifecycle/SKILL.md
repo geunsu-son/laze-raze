@@ -28,7 +28,7 @@ Derived views match default list filters that exclude `deleted_at IS NOT NULL` a
 
 ## Sync commit
 
-Last confirmed that this model describes the covered code: **`SYNC_COMMIT_PLACEHOLDER`** (replace when creating the commit that adds this skill; after that, agents move it forward only after a passing recheck against the new code).
+Last confirmed that this model describes the covered code: **`d0294050a325ed613aefefcc6b74eb9820b10ce5`**. Move this forward only after a passing recheck against the new code.
 
 ## Tool and why
 
