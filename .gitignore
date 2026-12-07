@@ -33,3 +33,10 @@ qa-screenshots/
 # OS
 .DS_Store
 Thumbs.db
+
+# TLA+ / TLC local run artifacts and downloaded checker jar
+formal/tools/*.jar
+formal/**/states/
+formal/**/*_TTrace_*.tla
+formal/**/*_TTrace_*.bin
+
