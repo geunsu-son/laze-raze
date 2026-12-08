@@ -227,7 +227,7 @@ export function usePlanner() {
     } : previous);
   });
 
-  const addTodo = async (fields: Pick<Todo, "title" | "important"> & Partial<Pick<Todo, "date" | "startTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
+  const addTodo = async (fields: Pick<Todo, "title" | "important"> & Partial<Pick<Todo, "date" | "startTime" | "endDate" | "endTime" | "durationMin" | "memo" | "tagIds" | "primaryTagId">>) => {
     const created = await queuedRequest<Todo>("/api/todos", { method: "POST", body: JSON.stringify(fields) }).catch((reason: unknown) => {
       setError(reason instanceof Error ? reason.message : "할 일을 추가하지 못했습니다.");
       setSaveStatus("저장 실패");
@@ -469,7 +469,6 @@ function Header({
   onPrefs,
   onReset,
   onOpenSettings,
-  onOpenTrash,
   onCloseTrash,
   settingsOpen,
   trashOpen,
@@ -479,7 +478,6 @@ function Header({
   onPrefs: (values: Partial<PlannerState["prefs"]>) => void;
   onReset: () => void;
   onOpenSettings: () => void;
-  onOpenTrash: () => void;
   onCloseTrash: () => void;
   settingsOpen: boolean;
   trashOpen: boolean;
@@ -559,7 +557,6 @@ function Header({
           variant="secondary"
           onClick={() => onPrefs({ theme: data.prefs.theme === "laze" ? "raze" : "laze" })}
         />
-        <Button label="휴지통" className={`header-trash-button${trashOpen ? " is-selected" : ""}`} size="sm" variant={trashOpen ? "primary" : "secondary"} aria-pressed={trashOpen} onClick={onOpenTrash} />
         <Button label="설정" className="header-settings-button" size="sm" variant="secondary" onClick={onOpenSettings} />
         <section
           className={hidePetals ? "petal-toggle-slot is-hidden" : "petal-toggle-slot"}
@@ -692,6 +689,7 @@ function SettingsDialog({
   resetEnabled,
   onPrefs,
   tagActions,
+  routineActions,
   onReset,
   onClose,
   onOpenTrash,
@@ -700,11 +698,13 @@ function SettingsDialog({
   resetEnabled: boolean;
   onPrefs: (values: Partial<PlannerState["prefs"]>) => void;
   tagActions: TagActions;
+  routineActions: Pick<ReturnType<typeof usePlanner>, "addRoutine" | "deleteRoutine">;
   onReset: () => void;
   onClose: () => void;
   onOpenTrash: () => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"theme" | "tags" | "other">("theme");
+  const [activeTab, setActiveTab] = useState<"theme" | "tags" | "routines" | "other">("theme");
+  const [routineName, setRoutineName] = useState("");
   const [baselineInput, setBaselineInput] = useState(String(data.prefs.kcalBaseline ?? 2200));
   const [baselineError, setBaselineError] = useState("");
   const [botTokens, setBotTokens] = useState<BotTokenMetadata[]>([]);
@@ -750,7 +750,7 @@ function SettingsDialog({
       <section className="settings-dialog-content">
         <header className="dialog-heading"><h2>설정</h2><section className="settings-header-actions"><Button label="휴지통" variant="secondary" onClick={onOpenTrash} /><Button label="닫기" variant="secondary" onClick={onClose} /></section></header>
         <nav className="settings-tabs" role="tablist" aria-label="설정 항목">
-          {([ ["theme", "테마"], ["tags", "태그"], ["other", "기타"] ] as const).map(([tab, label]) => (
+          {([ ["theme", "테마"], ["tags", "태그"], ["routines", "루틴"], ["other", "기타"] ] as const).map(([tab, label]) => (
             <button key={tab} type="button" role="tab" id={"settings-tab-" + tab} aria-controls={"settings-panel-" + tab} aria-selected={activeTab === tab} className={activeTab === tab ? "is-selected" : ""} onClick={() => setActiveTab(tab)}>{label}</button>
           ))}
         </nav>
@@ -808,6 +808,13 @@ function SettingsDialog({
           </section>}
           {activeTab === "tags" && <section className="settings-section" aria-label="태그">
             <TagManager data={data} actions={tagActions} />
+          </section>}
+          {activeTab === "routines" && <section className="settings-section" aria-label="루틴">
+            <h3>루틴 관리</h3>
+            {data.routines.length > 0 && <ul className="routine-list">{data.routines.map((routine) => <li className="routine-row" key={routine.id}><span>{routine.name}</span><Button label="삭제" variant="secondary" size="sm" onClick={() => routineActions.deleteRoutine(routine.id)} /></li>)}</ul>}
+            <form className="quick-add routine-settings-add" onSubmit={async (event) => { event.preventDefault(); if (routineName.trim() && await routineActions.addRoutine(routineName.trim())) setRoutineName(""); }}>
+              <label className="planner-date-field"><span>루틴 추가</span><input className="planner-date-control" value={routineName} onChange={(event) => setRoutineName(event.currentTarget.value)} placeholder="매일 반복할 일" /></label><Button label="추가" type="submit" variant="secondary" />
+            </form>
           </section>}
           {activeTab === "other" && <section className="settings-section">
             <h3>앱</h3>
@@ -914,8 +921,8 @@ export default function App() {
   return (
     <Theme theme={neutralTheme} mode={themeMode}>
       <>
-        <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} onOpenTrash={() => setTrashOpen((open) => !open)} onCloseTrash={() => setTrashOpen(false)} settingsOpen={settingsOpen} trashOpen={trashOpen} />
-        {settingsOpen && <SettingsDialog data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} tagActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} onOpenTrash={() => { setSettingsOpen(false); setTrashOpen(true); }} />}
+        <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} onCloseTrash={() => setTrashOpen(false)} settingsOpen={settingsOpen} trashOpen={trashOpen} />
+        {settingsOpen && <SettingsDialog data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} tagActions={planner} routineActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} onOpenTrash={() => { setSettingsOpen(false); setTrashOpen(true); }} />}
         {data.prefs.theme === "laze" && data.prefs.petals !== false && <Petals />}
         <main className="app-shell">
           {planner.error && <section className="api-error"><Banner status="error" title="저장하지 못했습니다" description={planner.error} /></section>}

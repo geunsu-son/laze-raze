@@ -1185,8 +1185,23 @@ def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
     start_time = payload.get("startTime")
     if start_time not in (None, "") and (not isinstance(start_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", start_time)):
         raise HTTPException(status_code=422, detail="시작 시간은 HH:MM 형식이어야 합니다.")
+    has_range = "endDate" in payload or "endTime" in payload
+    end_date = require_date(str(payload["endDate"])) if payload.get("endDate") else None
+    end_time = payload.get("endTime") or None
+    if end_time and (not isinstance(end_time, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", end_time)):
+        raise HTTPException(status_code=422, detail="종료 시간은 HH:MM 형식이어야 합니다.")
+    if has_range:
+        if end_date and (not item_date or end_date < item_date):
+            raise HTTPException(status_code=422, detail="종료일은 시작일보다 빠를 수 없습니다.")
+        if bool(start_time) != bool(end_time) or (end_time and not item_date):
+            raise HTTPException(status_code=422, detail="시작 시간과 종료 시간을 모두 입력해 주세요.")
+        if start_time and (end_date or item_date) == item_date and end_time <= start_time:
+            raise HTTPException(status_code=422, detail="종료 시각은 시작 시각보다 늦어야 합니다.")
     duration = payload.get("durationMin", 30 if start_time else None)
-    if start_time and (isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 24 * 60):
+    if has_range and start_time:
+        minutes = int((datetime.fromisoformat(f"{end_date or item_date}T{end_time}") - datetime.fromisoformat(f"{item_date}T{start_time}")).total_seconds() / 60)
+        duration = minutes if minutes <= 1440 else None
+    elif start_time and (isinstance(duration, bool) or not isinstance(duration, int) or not 1 <= duration <= 24 * 60):
         raise HTTPException(status_code=422, detail="소요 시간은 1분 이상이어야 합니다.")
     if not start_time:
         duration = None
@@ -1205,6 +1220,8 @@ def create_todo(payload: dict[str, Any]) -> dict[str, Any]:
         "tagIds": [], "primaryTagId": None,
         "createdAt": stamp, "updatedAt": stamp,
     }
+    if has_range:
+        todo.update(endDate=end_date, endTime=end_time)
     if done:
         todo["completedAt"] = stamp
     def change(data: dict[str, Any]) -> None:

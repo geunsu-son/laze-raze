@@ -38,10 +38,6 @@ function primaryTagFor(todo: Todo, tags: Tag[]) {
   return tags.find((tag) => tag.id === todo.primaryTagId) ?? null;
 }
 
-function PlannerDateField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  return <label className="planner-date-field"><span>날짜</span><input className="planner-date-control" type="date" value={value} onChange={(event) => onChange(event.currentTarget.value)} /></label>;
-}
-
 function sortTodos(todos: Todo[]) {
   return todos.slice().sort((a, b) => {
     const aTimed = Boolean(a.startTime);
@@ -130,12 +126,13 @@ function TodoTagPicker({ tags, tagIds, primaryTagId, onChange }: { tags: Tag[]; 
   </section>;
 }
 
-function TodoDetail({ todo, tags, onClose, onEdit, onDelete }: { todo: Todo; tags: Tag[]; onClose: () => void; onEdit: () => void; onDelete: () => boolean | void }) {
+function TodoDetail({ todo, tags, onClose, onEdit, onDelete, onToggleDone }: { todo: Todo; tags: Tag[]; onClose: () => void; onEdit: () => void; onDelete: () => boolean | void; onToggleDone: (done: boolean) => void }) {
   const linked = Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0;
   return <Dialog isOpen aria-label="일정 상세" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
     <section className="editor-dialog-content todo-memo-dialog-content">
       <header className="dialog-heading health-detail-heading"><h2>{todo.title}</h2><section className="health-detail-actions"><Button label="수정" variant="secondary" onClick={onEdit} /><Button label="삭제" variant="secondary" onClick={() => { if (onDelete() !== false) onClose(); }} /><Button label="닫기" variant="secondary" onClick={onClose} /></section></header>
       <p>{[todo.date ? formatDate(todo.date) + (todo.endDate && todo.endDate !== todo.date ? ` ~ ${formatDate(todo.endDate)}` : "") : "날짜 없음", todo.startTime ? timeRange(todo) : "시간 미지정", todo.done ? "완료" : "진행 중"].join(" · ")}</p>
+      <CheckboxInput label="완료" value={todo.done} onChange={onToggleDone} />
       {todo.tagIds.length > 0 && <section className="todo-detail-tags">{todo.tagIds.map((id) => { const tag = tags.find((item) => item.id === id); return tag ? <TagChip key={id} tag={tag} /> : null; })}</section>}
       {linked && <p><span className="kakao-linked-badge">카카오 연동 기록 있음</span> · <a href="https://calendar.kakao.com/" target="_blank" rel="noreferrer">톡캘린더 열기 ↗</a></p>}
       {todo.memo.trim() ? <MarkdownPreview value={todo.memo} /> : <p className="empty-copy">메모가 없습니다.</p>}
@@ -232,7 +229,10 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, o
   const [important, setImportant] = useState(false);
   const [todoDate, setTodoDate] = useState(date);
   const [time, setTime] = useState(startTime);
-  const [duration, setDuration] = useState(durationMin);
+  const initialEnd = date && startTime ? new Date(new Date(`${date}T${startTime}:00Z`).getTime() + durationMin * 60000).toISOString() : "";
+  const [endDate, setEndDate] = useState(initialEnd ? initialEnd.slice(0, 10) : date);
+  const [endTime, setEndTime] = useState(initialEnd ? initialEnd.slice(11, 16) : "");
+  const [dateError, setDateError] = useState("");
   const [memo, setMemo] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -243,16 +243,20 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, o
         event.preventDefault();
         const cleanTitle = title.trim();
         if (!cleanTitle || busy) return;
+        if ((endDate && (!todoDate || endDate < todoDate)) || Boolean(time) !== Boolean(endTime) || (time && (!todoDate || ((endDate || todoDate) === todoDate && endTime <= time)))) {
+          setDateError("종료일은 시작일 이후여야 하며, 시간은 시작과 종료를 모두 올바르게 입력해 주세요.");
+          return;
+        }
         setBusy(true);
-        const added = await actions.addTodo({ title: cleanTitle, important, date: todoDate || null, tagIds, primaryTagId, startTime: time || null, durationMin: time ? duration : null, memo });
+        const added = await actions.addTodo({ title: cleanTitle, important, date: todoDate || null, endDate: endDate || todoDate || null, tagIds, primaryTagId, startTime: time || null, endTime: endTime || null, memo });
         setBusy(false);
         if (added) onClose();
       }}>
         <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} placeholder="할 일을 입력하세요" /><CheckboxInput label="중요" value={important} onChange={setImportant} /></section>
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} />
-        <PlannerDateField value={todoDate} onChange={setTodoDate} />
-        <label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={time} onChange={(event) => setTime(event.currentTarget.value)} /></label>
-        <label className="planner-date-field"><span>소요 시간 (분)</span><input className="planner-date-control" type="number" min={1} max={1440} step={1} required={Boolean(time)} value={duration || ""} onChange={(event) => setDuration(Number(event.currentTarget.value))} /></label>
+        <section className="todo-date-time-row"><label className="planner-date-field"><span>시작일</span><input className="planner-date-control" type="date" value={todoDate} onChange={(event) => { const value = event.currentTarget.value; if (!endDate || endDate === todoDate) setEndDate(value); setTodoDate(value); }} /></label><label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={time} onChange={(event) => setTime(event.currentTarget.value)} /></label></section>
+        <section className="todo-date-time-row"><label className="planner-date-field"><span>종료일</span><input className="planner-date-control" type="date" value={endDate} onChange={(event) => setEndDate(event.currentTarget.value)} /></label><label className="planner-date-field"><span>종료 시간</span><input className="planner-date-control" type="time" value={endTime} onChange={(event) => setEndTime(event.currentTarget.value)} /></label></section>
+        {dateError && <p role="alert">{dateError}</p>}
         <TextArea label="메모" value={memo} onChange={setMemo} rows={4} />
         <footer className="dialog-actions"><Button label="취소" type="button" variant="secondary" onClick={onClose} /><Button label="추가" type="submit" variant="primary" isLoading={busy} isDisabled={!title.trim() || busy} /></footer>
       </form>
@@ -281,7 +285,7 @@ function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, sh
 
   return <>
     <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density={density} variant={variant} showTime={showTime} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onView={() => setViewing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
-    {viewing && <TodoDetail todo={todo} tags={tags} onClose={() => setViewing(false)} onEdit={() => { setViewing(false); setEditing(true); }} onDelete={() => actions.deleteTodo(todo.id)} />}
+    {viewing && <TodoDetail todo={todo} tags={tags} onClose={() => setViewing(false)} onEdit={() => { setViewing(false); setEditing(true); }} onDelete={() => actions.deleteTodo(todo.id)} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} />}
     {editing && <TodoEditor todo={todo} tags={tags} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} onSynced={actions.reload} />}
   </>;
 }
@@ -569,7 +573,7 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
       </section>
       {current && <p className="current-time-line" style={{ top: currentTop + "px" }} aria-hidden="true"><span className="current-time-badge">{current}</span><span className="current-time-rule" /></p>}
     </section>
-    {viewingId && data.todos.find((todo) => todo.id === viewingId) && <TodoDetail todo={data.todos.find((todo) => todo.id === viewingId)!} tags={tags} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(viewingId)} />}
+    {viewingId && data.todos.find((todo) => todo.id === viewingId) && <TodoDetail todo={data.todos.find((todo) => todo.id === viewingId)!} tags={tags} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(viewingId)} onToggleDone={(done) => actions.patchTodo(viewingId, { done })} />}
     {editing && <TodoEditor todo={editing} tags={tags} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(editing.id)} onSynced={actions.reload} />}
     {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3><section className="todo-list">{offHours.map((todo) => <TimedTodoRow key={todo.id} todo={todo} primaryTag={primaryTagFor(todo, tags)} variant="list" showTime onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onView={() => setViewingId(todo.id)} onDelete={() => actions.deleteTodo(todo.id)} />)}</section></section>}
     {addingAt && <TodoComposer date={date} startTime={addingAt} durationMin={30} actions={actions} tags={tags} onClose={() => setAddingAt(null)} />}
@@ -783,15 +787,11 @@ function HealthMarkers({ data, date }: { data: PlannerState; date: string }) {
 }
 
 function RoutineChecklist({ data, actions, date, title = "오늘 루틴" }: { data: PlannerState; actions: Actions; date: string; title?: string }) {
-  const [name, setName] = useState("");
   return <Panel title={title} className="routine-panel" id="daily-routines">
-    {data.routines.length ? <ul className="routine-list">{data.routines.map((routine) => <li className="routine-row" key={routine.id}>
-      <CheckboxInput label={routine.name} value={Boolean(data.routineLogs[date]?.[routine.id])} onChange={() => actions.toggleRoutine(routine.id, date)} />
-      <Button label="삭제" variant="secondary" size="sm" onClick={() => actions.deleteRoutine(routine.id)} />
+    {data.routines.length ? <ul className="routine-list">{data.routines.map((routine) => <li className={`timed-todo-row is-comfortable${data.routineLogs[date]?.[routine.id] ? " is-done" : ""}`} key={routine.id}>
+      <strong className="timed-todo-main timed-todo-title">{routine.name}</strong>
+      <CheckboxInput label={routine.name + " 완료"} isLabelHidden className="timed-todo-checkbox" size="sm" value={Boolean(data.routineLogs[date]?.[routine.id])} onChange={() => actions.toggleRoutine(routine.id, date)} />
     </li>)}</ul> : <p className="empty-copy">등록된 루틴이 없습니다.</p>}
-    <form className="quick-add" onSubmit={async (event) => { event.preventDefault(); if (name.trim() && await actions.addRoutine(name.trim())) setName(""); }}>
-      <TextInput label="루틴 추가" value={name} onChange={setName} placeholder="매일 반복할 일" /><Button label="추가" type="submit" variant="secondary" />
-    </form>
   </Panel>;
 }
 
@@ -1015,7 +1015,7 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
     </section></Card>
     <RoutineGrid data={data} actions={actions} dates={routineDates} title="월간 루틴 달성" />
     <MonthDayDialog data={data} actions={actions} date={selectedDay} onClose={() => setSelectedDay(null)} />
-    {selectedTodo && <TodoDetail todo={selectedTodo} tags={data.tags} onClose={() => setSelectedTodo(null)} onEdit={() => { setEditingTodoId(selectedTodo.id); setSelectedTodo(null); }} onDelete={() => actions.deleteTodo(selectedTodo.id)} />}
+    {selectedTodo && <TodoDetail todo={data.todos.find((todo) => todo.id === selectedTodo.id) ?? selectedTodo} tags={data.tags} onClose={() => setSelectedTodo(null)} onEdit={() => { setEditingTodoId(selectedTodo.id); setSelectedTodo(null); }} onDelete={() => actions.deleteTodo(selectedTodo.id)} onToggleDone={(done) => actions.patchTodo(selectedTodo.id, { done })} />}
     {editingTodoId && data.todos.find((todo) => todo.id === editingTodoId) && <TodoEditor todo={data.todos.find((todo) => todo.id === editingTodoId)!} tags={data.tags} onSave={(changes) => actions.patchTodo(editingTodoId, changes)} onClose={() => setEditingTodoId(null)} onSynced={actions.reload} />}
   </section>;
 }
