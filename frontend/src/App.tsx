@@ -113,7 +113,9 @@ export function usePlanner() {
   const reload = async () => {
     try {
       const next = await requestJson<PlannerState>("/api/state");
-      setData(next);
+      const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      const restoredDate = navigation?.type === "reload" ? sessionStorage.getItem("planner-date") : null;
+      setData((previous) => ({ ...next, prefs: { ...next.prefs, date: previous?.prefs.date ?? restoredDate ?? todayKst() } }));
       setError("");
       setSaveStatus("저장됨");
     } catch (reason) {
@@ -129,6 +131,10 @@ export function usePlanner() {
       .catch(() => setResetEnabled(false));
     return () => noteTimers.current.forEach((timer) => window.clearTimeout(timer));
   }, []);
+
+  useEffect(() => {
+    if (data) sessionStorage.setItem("planner-date", data.prefs.date);
+  }, [data?.prefs.date]);
 
   useEffect(() => {
     if (!data) return;
@@ -186,7 +192,7 @@ export function usePlanner() {
   const updatePrefs = (values: Partial<PlannerState["prefs"]>) => {
     setData((previous) => previous ? { ...previous, prefs: { ...previous.prefs, ...values } } : previous);
     void runRequest<PlannerState["prefs"]>("/api/prefs", "PUT", values, (saved) => {
-      setData((previous) => previous ? { ...previous, prefs: saved } : previous);
+      setData((previous) => previous ? { ...previous, prefs: { ...saved, date: previous.prefs.date } } : previous);
     });
   };
 
@@ -495,7 +501,7 @@ function Header({
   const jumpLabel = isMonthly ? "이번 달" : isWeekView ? "이번 주" : "오늘";
   const previousLabel = isMonthly ? "이전 달" : isWeekView ? "이전 주" : "이전 날짜";
   const nextLabel = isMonthly ? "다음 달" : isWeekView ? "다음 주" : "다음 날짜";
-  const todayTodos = data.todos.filter((todo) => todo.date === today);
+  const todayTodos = data.todos.filter((todo) => todo.date && todo.date <= today && (todo.endDate ?? todo.date) >= today && !(todo.startTime && todo.endDate === today && todo.endDate !== todo.date && todo.endTime === "00:00"));
   const total = todayTodos.length;
   const completed = todayTodos.filter((todo) => todo.done).length;
   const completion = total ? Math.round((completed / total) * 100) : 0;
@@ -512,9 +518,9 @@ function Header({
           <a className="brand" href="#" onClick={(event) => { event.preventDefault(); onCloseTrash(); onPrefs({ view: "daily" }); }}>Laze/Raze</a>
           <nav className="date-navigation" aria-label="기간 탐색">
             <span className="date-navigation-period">
-              <Button label="‹" aria-label={previousLabel} variant="ghost" size="sm" onClick={() => prevNext(-1)} />
-              <label className="date-label-picker"><span className="date-label date-label-full">{periodLabel}</span><span className="date-label date-label-compact">{compactPeriodLabel}</span><input type="date" aria-label="날짜 선택" value={date} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
-              <Button label="›" aria-label={nextLabel} variant="ghost" size="sm" onClick={() => prevNext(1)} />
+              <Button label="‹" aria-label={previousLabel} variant="secondary" size="sm" onClick={() => prevNext(-1)} />
+              <label className="date-label-picker"><span className="date-label date-label-full">{periodLabel}</span><span className="date-label date-label-compact">{compactPeriodLabel}</span><input type="date" aria-label="날짜 선택" value={date} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
+              <Button label="›" aria-label={nextLabel} variant="secondary" size="sm" onClick={() => prevNext(1)} />
             </span>
             <Button className="date-navigation-jump" label={jumpLabel} size="sm" onClick={() => onPrefs({ date: today })} />
           </nav>
@@ -541,7 +547,6 @@ function Header({
               </button>
             );
           })}
-          <button type="button" className={trashOpen ? "is-selected" : ""} aria-pressed={trashOpen} onClick={onOpenTrash}><small aria-hidden="true">▤</small>휴지통</button>
           <button type="button" className={settingsOpen ? "is-selected" : ""} aria-label="설정" aria-haspopup="dialog" aria-expanded={settingsOpen} aria-pressed={settingsOpen} onClick={onOpenSettings}><small aria-hidden="true">⚙</small>설정</button>
         </nav>
         <section className="header-metrics" aria-label="오늘 요약">
@@ -571,7 +576,7 @@ function Header({
         {resetEnabled && <Button
           label="샘플 초기화"
           className="header-reset-button"
-          variant="ghost"
+          variant="secondary"
           onClick={() => {
             if (window.confirm("샘플 데이터로 돌아갈까요? 직접 수정한 내용은 사라집니다.")) onReset();
           }}
@@ -646,9 +651,9 @@ function TagManager({ data, actions }: { data: PlannerState; actions: TagActions
           <span className="tag-row-memo">{tag.memo || "메모 없음"}</span>
           <span className="tag-row-count">남은 {openTodos.length} / {linked.length}</span>
         </button>
-        <Button label="태그 수정" icon={<PencilSvg />} isIconOnly size="sm" variant="ghost" onClick={() => startEditing(tag)} />
-        <Button label={tag.archived ? "보관 취소" : "보관"} size="sm" variant="ghost" onClick={() => void actions.patchTag(tag.id, { archived: !tag.archived })} />
-        <Button label="태그 삭제" icon={<TrashSvg />} isIconOnly size="sm" variant="ghost" onClick={() => {
+        <Button label="태그 수정" icon={<PencilSvg />} isIconOnly size="sm" variant="secondary" onClick={() => startEditing(tag)} />
+        <Button label={tag.archived ? "보관 취소" : "보관"} size="sm" variant="secondary" onClick={() => void actions.patchTag(tag.id, { archived: !tag.archived })} />
+        <Button label="태그 삭제" icon={<TrashSvg />} isIconOnly size="sm" variant="secondary" onClick={() => {
           if (window.confirm(`「${tag.name}」 태그를 삭제할까요? 연결된 할일에서도 제거됩니다.`)) void actions.deleteTag(tag.id);
         }} />
       </section>
@@ -657,7 +662,7 @@ function TagManager({ data, actions }: { data: PlannerState; actions: TagActions
           <label className="tag-form-field"><span>이름</span><input className="tag-text-input" value={draft.name} maxLength={30} onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })} /></label>
           <label className="tag-form-field"><span>색</span><select className="tag-select" value={draft.color} onChange={(event) => setDraft({ ...draft, color: event.currentTarget.value as TagColor })}>{TAG_COLOR_TOKENS.map((color) => <option key={color} value={color}>{tagColorLabels[color]}</option>)}</select></label>
           <label className="tag-form-field"><span>메모</span><textarea className="tag-textarea" value={draft.memo} onChange={(event) => setDraft({ ...draft, memo: event.currentTarget.value })} rows={3} /></label>
-          <footer className="tag-form-actions"><Button label="저장" icon={<SaveSvg />} size="sm" variant="primary" type="submit" /><Button label="취소" size="sm" variant="ghost" type="button" onClick={() => setEditingId(null)} /></footer>
+          <footer className="tag-form-actions"><Button label="저장" icon={<SaveSvg />} size="sm" variant="primary" type="submit" /><Button label="취소" size="sm" variant="secondary" type="button" onClick={() => setEditingId(null)} /></footer>
         </form> : <>
           <section className="tag-linked-section">
             <h4>연결된 할일 · 남은 {openTodos.length}</h4>
@@ -689,6 +694,7 @@ function SettingsDialog({
   tagActions,
   onReset,
   onClose,
+  onOpenTrash,
 }: {
   data: PlannerState;
   resetEnabled: boolean;
@@ -696,6 +702,7 @@ function SettingsDialog({
   tagActions: TagActions;
   onReset: () => void;
   onClose: () => void;
+  onOpenTrash: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<"theme" | "tags" | "other">("theme");
   const [baselineInput, setBaselineInput] = useState(String(data.prefs.kcalBaseline ?? 2200));
@@ -741,7 +748,7 @@ function SettingsDialog({
   return (
     <Dialog isOpen aria-label="설정" onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4} style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <section className="settings-dialog-content">
-        <header className="dialog-heading"><h2>설정</h2><Button label="닫기" variant="ghost" onClick={onClose} /></header>
+        <header className="dialog-heading"><h2>설정</h2><section className="settings-header-actions"><Button label="휴지통" variant="secondary" onClick={onOpenTrash} /><Button label="닫기" variant="secondary" onClick={onClose} /></section></header>
         <nav className="settings-tabs" role="tablist" aria-label="설정 항목">
           {([ ["theme", "테마"], ["tags", "태그"], ["other", "기타"] ] as const).map(([tab, label]) => (
             <button key={tab} type="button" role="tab" id={"settings-tab-" + tab} aria-controls={"settings-panel-" + tab} aria-selected={activeTab === tab} className={activeTab === tab ? "is-selected" : ""} onClick={() => setActiveTab(tab)}>{label}</button>
@@ -778,7 +785,7 @@ function SettingsDialog({
               <section className="raze-custom-group" aria-labelledby="raze-custom-heading">
                 <header className="raze-custom-heading">
                   <h3 id="raze-custom-heading">색 직접 선택</h3>
-                  <Button label="기본값으로" variant="ghost" size="sm" onClick={() => onPrefs({ razeColors: {} })} />
+                  <Button label="기본값으로" variant="secondary" size="sm" onClick={() => onPrefs({ razeColors: {} })} />
                 </header>
                 <ul className="raze-color-list">
                   {(Object.keys(colorLabels) as (keyof RazeColorOverrides)[]).map((key) => (
@@ -813,7 +820,7 @@ function SettingsDialog({
             />
             <section className="settings-theme-controls">
               <Button label="컴포넌트 미리보기" variant="secondary" onClick={() => { onPrefs({ view: "components" }); onClose(); }} />
-              {resetEnabled && <Button label="샘플 초기화" variant="ghost" onClick={() => {
+              {resetEnabled && <Button label="샘플 초기화" variant="secondary" onClick={() => {
                 if (window.confirm("샘플 데이터로 돌아갈까요? 직접 수정한 내용은 사라집니다.")) {
                   onReset();
                   onClose();
@@ -908,7 +915,7 @@ export default function App() {
     <Theme theme={neutralTheme} mode={themeMode}>
       <>
         <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} onOpenTrash={() => setTrashOpen((open) => !open)} onCloseTrash={() => setTrashOpen(false)} settingsOpen={settingsOpen} trashOpen={trashOpen} />
-        {settingsOpen && <SettingsDialog data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} tagActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} />}
+        {settingsOpen && <SettingsDialog data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} tagActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} onOpenTrash={() => { setSettingsOpen(false); setTrashOpen(true); }} />}
         {data.prefs.theme === "laze" && data.prefs.petals !== false && <Petals />}
         <main className="app-shell">
           {planner.error && <section className="api-error"><Banner status="error" title="저장하지 못했습니다" description={planner.error} /></section>}

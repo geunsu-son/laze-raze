@@ -12,7 +12,7 @@ from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import and_, cast, delete, func, not_, select, String
 from sqlalchemy.orm import Session
 
 from backend import database as db
@@ -330,6 +330,15 @@ def _audit(session: Session, principal: BotPrincipal, request: Request, action: 
     store.add_audit(session, "bot", principal.name, action, kind, row_id, before, after, fields, getattr(request.state, "request_id", None))
 
 
+def _todo_reaches(day: Date):
+    end_date = db.Todo.source_metadata["endDate"].as_string()
+    end_time = db.Todo.source_metadata["endTime"].as_string()
+    return and_(
+        func.coalesce(end_date, cast(db.Todo.date, String)) >= day.isoformat(),
+        not_(and_(db.Todo.start_time.is_not(None), db.Todo.date < day, end_date == day.isoformat(), end_time == "00:00")),
+    )
+
+
 def _todo(row: db.Todo) -> dict[str, Any]:
     item = {
         "id": row.id,
@@ -337,6 +346,8 @@ def _todo(row: db.Todo) -> dict[str, Any]:
         "date": store.from_date(row.date),
         "startTime": store.from_time(row.start_time),
         "durationMin": row.duration_min,
+        "endDate": (row.source_metadata or {}).get("endDate"),
+        "endTime": (row.source_metadata or {}).get("endTime"),
         "done": row.done,
         "completedAt": store.from_epoch_ms(row.completed_at),
         "important": row.important,
@@ -565,6 +576,8 @@ def _apply_todo_patch(session: Session, row: db.Todo, payload: TodoPatch, princi
     ]
     if not changed:
         return before
+    if any(key in changed for key in ("date", "startTime", "durationMin")):
+        row.source_metadata = {key: value for key, value in (row.source_metadata or {}).items() if key not in {"endDate", "endTime"}}
     if "title" in values:
         row.title = values["title"]
     if "date" in values:
@@ -764,7 +777,7 @@ def list_todos(
     if not include_deleted:
         stmt = stmt.where(db.Todo.deleted_at.is_(None))
     if date_from:
-        stmt = stmt.where(db.Todo.date >= date_from)
+        stmt = stmt.where(_todo_reaches(date_from))
     if to:
         stmt = stmt.where(db.Todo.date <= to)
     if done is not None:
@@ -1474,7 +1487,7 @@ def restore_diary(item_id: str, request: Request, response: Response, principal:
 def day_summary(item_date: Date = Query(alias="date"), principal: BotPrincipal = Depends(require_bot)) -> dict[str, Any]:
     _scope(principal, "read:summary")
     with db.SessionLocal() as session:
-        todos = list(session.scalars(select(db.Todo).where(db.Todo.date == item_date, db.Todo.deleted_at.is_(None)).order_by(db.Todo.position, db.Todo.id)))
+        todos = list(session.scalars(select(db.Todo).where(db.Todo.date <= item_date, _todo_reaches(item_date), db.Todo.deleted_at.is_(None)).order_by(db.Todo.position, db.Todo.id)))
         routines = list(session.scalars(select(db.Routine).where(db.Routine.archived.is_(False)).order_by(db.Routine.created_at, db.Routine.id)))
         from sqlalchemy import func
 
@@ -1501,7 +1514,7 @@ def week_summary(week: str = Query(pattern=r"^\d{4}-W\d{2}$"), principal: BotPri
     with db.SessionLocal() as session:
         for offset in range(7):
             day = monday + timedelta(days=offset)
-            todos = list(session.scalars(select(db.Todo).where(db.Todo.date == day, db.Todo.deleted_at.is_(None))))
+            todos = list(session.scalars(select(db.Todo).where(db.Todo.date <= day, _todo_reaches(day), db.Todo.deleted_at.is_(None))))
             meals = list(session.scalars(select(db.Meal).where(db.Meal.date == day, db.Meal.deleted_at.is_(None))))
             workouts = list(session.scalars(select(db.Workout.id).where(db.Workout.date == day, db.Workout.deleted_at.is_(None))))
             days.append({"date": day.isoformat(), "openTodos": sum(not row.done for row in todos), "doneTodos": sum(row.done for row in todos), "kcal": sum(row.kcal or 0 for row in meals), "workouts": len(workouts)})

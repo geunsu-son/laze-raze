@@ -26,6 +26,7 @@ type TimedTodoRowProps = {
   draggable?: boolean;
   onToggleDone?: (done: boolean) => void;
   onMemoSave?: (memo: string) => void;
+  onView?: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
   onClick?: MouseEventHandler<HTMLElement>;
@@ -57,7 +58,7 @@ function positionMemoTooltip(row: HTMLElement) {
 
 export function timeRange(todo: Todo) {
   const start = todo.startTime ?? "09:00";
-  return start + "–" + minutesToTime(timeMinutes(start) + (todo.durationMin ?? 30));
+  return start + "–" + (todo.endTime ?? minutesToTime(timeMinutes(start) + (todo.durationMin ?? 30)));
 }
 
 function PencilSvg() {
@@ -93,6 +94,7 @@ export function TimedTodoRow({
   draggable = false,
   onToggleDone,
   onMemoSave,
+  onView,
   onEdit,
   onDelete,
   onClick,
@@ -113,28 +115,28 @@ export function TimedTodoRow({
   const [memoMode, setMemoMode] = useState<"preview" | "edit">("preview");
   const [memoDraft, setMemoDraft] = useState(todo.memo);
 
-  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-describedby={memoTooltipId} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick} onDragStart={onDragStart} onDragEnd={onDragEnd} onMouseEnter={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined} onFocusCapture={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined}>
-    <section className="timed-todo-main">
+  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-describedby={memoTooltipId} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick ?? (onView ? () => onView() : undefined)} onDragStart={onDragStart} onDragEnd={onDragEnd} onMouseEnter={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined} onFocusCapture={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined}>
+    <section className="timed-todo-main" role={onView ? "button" : undefined} tabIndex={onView && !ariaHidden ? 0 : undefined} aria-label={onView ? todo.title + " 상세 보기" : undefined} onKeyDown={onView ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onView(); } } : undefined}>
       <section className="timed-todo-copy">
         {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
-        <strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>
+        <span className="timed-todo-title-line"><strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>{Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0 && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</span>
       </section>
       {primaryTag && <TagChip tag={primaryTag} className="timed-todo-tag" />}
       {showDate && todo.date && <time className="timed-todo-date" dateTime={todo.date}>{todo.date}</time>}
     </section>
     <section className="timed-todo-controls" onClick={(event) => event.stopPropagation()}>
-      <nav className="timed-todo-actions" aria-label={todo.title + " 작업"}>
-        <Button label="메모 보기" icon={<MemoSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); setMemoDraft(todo.memo); setMemoMode("preview"); setMemoDialogOpen(true); }} />
-        <Button label="수정" icon={<PencilSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); onEdit?.(); }} />
-        <Button label="삭제" icon={<TrashSvg />} isIconOnly variant="ghost" size="sm" onClick={(event) => { event.stopPropagation(); onDelete?.(); }} />
-      </nav>
+      {!onView && <nav className="timed-todo-actions" aria-label={todo.title + " 작업"}>
+        {variant !== "timeline" && <Button label="메모 보기" icon={<MemoSvg />} isIconOnly variant="secondary" size="sm" onClick={(event) => { event.stopPropagation(); setMemoDraft(todo.memo); setMemoMode("preview"); setMemoDialogOpen(true); }} />}
+        <Button label="수정" icon={<PencilSvg />} isIconOnly variant="secondary" size="sm" onClick={(event) => { event.stopPropagation(); onEdit?.(); }} />
+        <Button label="삭제" icon={<TrashSvg />} isIconOnly variant="secondary" size="sm" onClick={(event) => { event.stopPropagation(); onDelete?.(); }} />
+      </nav>}
       <CheckboxInput label={todo.title + " 완료"} isLabelHidden className="timed-todo-checkbox" size="sm" value={todo.done} onChange={(done) => onToggleDone?.(done)} />
     </section>
     {memo && <small id={memoTooltipId} className="todo-memo-tooltip" role="tooltip">{memoPreview(memo)}</small>}
     {onResizePointerDown && <button className="timed-todo-resize" type="button" aria-label={todo.title + " 소요 시간 조절"} onPointerDown={onResizePointerDown} onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onClick={(event) => event.stopPropagation()} />}
     {memoDialogOpen && <Dialog isOpen aria-label="할일 메모" onOpenChange={(open) => { if (!open) setMemoDialogOpen(false); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(92dvh, 900px)" padding={4}>
       <section className="editor-dialog-content todo-memo-dialog-content">
-        <header className="dialog-heading"><h2>메모</h2><Button label="닫기" variant="ghost" onClick={() => setMemoDialogOpen(false)} /></header>
+        <header className="dialog-heading"><h2>메모</h2><Button label="닫기" variant="secondary" onClick={() => setMemoDialogOpen(false)} /></header>
         <strong className="todo-memo-dialog-title">{todo.title}</strong>
         <div className="todo-memo-mode" role="group" aria-label="메모 모드">
           <button type="button" className={memoMode === "preview" ? "is-selected" : ""} aria-pressed={memoMode === "preview"} onClick={() => setMemoMode("preview")}>미리보기</button>

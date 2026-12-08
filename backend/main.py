@@ -23,6 +23,7 @@ from sqlalchemy import select
 from backend import database
 from backend import state_store
 from backend.bot_api import router as bot_api_router
+from backend.kakao_calendar import router as kakao_calendar_router
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -404,6 +405,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Laze/Raze Planner API", version="1.0.0", lifespan=lifespan)
 app.include_router(bot_api_router)
+app.include_router(kakao_calendar_router)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
@@ -756,7 +758,7 @@ def tag_name_exists(name: str, tags: list[dict[str, Any]], except_id: str | None
 def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise HTTPException(status_code=422, detail="JSON 객체가 필요합니다.")
-    allowed = {"title", "date", "important", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
+    allowed = {"title", "date", "endDate", "endTime", "important", "priority", "memo", "done", "startTime", "durationMin", "tagIds", "primaryTagId"}
     if "important" in payload and not isinstance(payload["important"], bool):
         raise HTTPException(status_code=422, detail="중요 여부는 true 또는 false여야 합니다.")
 
@@ -770,6 +772,11 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         changes.pop("priority", None)
         if "date" in changes:
             changes["date"] = require_date(str(changes["date"])) if changes["date"] else None
+        if "endDate" in changes:
+            changes["endDate"] = require_date(str(changes["endDate"])) if changes["endDate"] else None
+        if "endTime" in changes and changes["endTime"] not in (None, ""):
+            if not isinstance(changes["endTime"], str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", changes["endTime"]):
+                raise HTTPException(status_code=422, detail="종료 시간은 HH:MM 형식이어야 합니다.")
         if "startTime" in changes and changes["startTime"] not in (None, ""):
             if not isinstance(changes["startTime"], str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", changes["startTime"]):
                 raise HTTPException(status_code=422, detail="시작 시간은 HH:MM 형식이어야 합니다.")
@@ -787,6 +794,23 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             tag_ids, primary_tag_id = normalized_todo_tags(next_tag_ids, next_primary, data["tags"], "primaryTagId" in changes)
             changes["tagIds"] = tag_ids
             changes["primaryTagId"] = primary_tag_id
+        if "endDate" in changes or "endTime" in changes:
+            start_day = changes.get("date", item.get("date"))
+            end_day = changes.get("endDate", item.get("endDate"))
+            start = changes.get("startTime", item.get("startTime"))
+            end = changes.get("endTime", item.get("endTime"))
+            if end_day and (not start_day or end_day < start_day):
+                raise HTTPException(status_code=422, detail="종료일은 시작일보다 빠를 수 없습니다.")
+            if bool(start) != bool(end) or (end and not start_day):
+                raise HTTPException(status_code=422, detail="시작 시간과 종료 시간을 모두 입력해 주세요.")
+            if start and end and (end_day or start_day) == start_day and end <= start:
+                raise HTTPException(status_code=422, detail="종료 시각은 시작 시각보다 늦어야 합니다.")
+            if start and end:
+                minutes = int((datetime.fromisoformat(f"{end_day or start_day}T{end}") - datetime.fromisoformat(f"{start_day}T{start}")).total_seconds() / 60)
+                changes["durationMin"] = minutes if minutes <= 1440 else None
+        elif any(key in changes for key in ("date", "startTime", "durationMin")):
+            changes["endDate"] = None
+            changes["endTime"] = None
         item.update(changes)
         if item.get("date") in ("", None):
             item["date"] = None
@@ -797,7 +821,7 @@ def patch_item(item_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             else:
                 item.pop("startTime", None)
                 item.pop("durationMin", None)
-        elif item.get("startTime") and not item.get("durationMin"):
+        elif item.get("startTime") and not item.get("durationMin") and not item.get("endTime"):
             item["durationMin"] = 30
         item.pop("category", None)
         item["important"] = normalize_important(item.get("important"), item.get("priority"))

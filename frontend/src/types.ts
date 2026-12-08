@@ -18,6 +18,8 @@ export interface Todo {
   title: string;
   date?: string | null;
   startTime?: string | null;
+  endDate?: string | null;
+  endTime?: string | null;
   durationMin?: number | null;
   tagIds: string[];
   primaryTagId: string | null;
@@ -29,6 +31,7 @@ export interface Todo {
   updatedAt: string;
   version?: number;
   legacyScheduleId?: string;
+  kakaoCalendarEvents?: Record<string, string>;
 }
 
 export interface Routine {

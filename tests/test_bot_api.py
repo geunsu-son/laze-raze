@@ -171,6 +171,29 @@ class BotApiTests(unittest.TestCase):
         authenticated = bot_api.require_bot("lz_test-token-for-bot-api")
         self.assertEqual(authenticated.name, "health-coach")
 
+    def test_ui_multiday_dates_persist_across_reads(self) -> None:
+        response = self.patch("/api/todos/todo_seed", {"date": "2027-01-09", "startTime": None, "endDate": "2027-01-10", "endTime": None}, {"If-Match": '"todo_seed-v1"'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["endDate"], "2027-01-10")
+        state = self.get("/api/state").json()
+        todo = next(item for item in state["todos"] if item["id"] == "todo_seed")
+        self.assertEqual((todo["date"], todo["endDate"]), ("2027-01-09", "2027-01-10"))
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        entries = self.get("/api/bot/v1/todos?from=2027-01-10&to=2027-01-10", headers=headers).json()
+        self.assertEqual(next(item for item in entries if item["id"] == "todo_seed")["endDate"], "2027-01-10")
+        summary = self.get("/api/bot/v1/day?date=2027-01-10", headers=headers).json()
+        self.assertTrue(any(item["id"] == "todo_seed" for item in summary["todos"]["items"]))
+        response = self.patch("/api/todos/todo_seed", {"startTime": "19:00", "endTime": "00:00"}, {"If-Match": '"todo_seed-v2"'})
+        self.assertEqual(response.status_code, 200, response.text)
+        entries = self.get("/api/bot/v1/todos?from=2027-01-10&to=2027-01-10", headers=headers).json()
+        self.assertFalse(any(item["id"] == "todo_seed" for item in entries))
+        summary = self.get("/api/bot/v1/day?date=2027-01-09", headers=headers).json()
+        self.assertTrue(any(item["id"] == "todo_seed" for item in summary["todos"]["items"]))
+        changed = self.patch("/api/bot/v1/todos/todo_seed", {"startTime": "20:00", "durationMin": 60}, headers | {"If-Match": '"todo_seed-v3"'})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertIsNone(changed.json()["endDate"])
+        self.assertIsNone(changed.json()["endTime"])
+
     def test_meal_items_round_trip(self) -> None:
         headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
         path = "/api/bot/v1/meals"

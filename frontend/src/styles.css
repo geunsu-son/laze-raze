@@ -508,7 +508,17 @@ html[data-planner-theme="raze"] .astryx-card {
 .timed-todo-main { display: flex; flex: 1 1 12rem; flex-wrap: wrap; align-items: flex-start; min-width: 0; gap: 0.25rem 0.5rem; }
 .timed-todo-copy { display: grid; flex: 1 1 6rem; min-width: 0; gap: 0.08rem; }
 .timed-todo-time { color: var(--planner-accent-secondary); font-size: 0.7rem; line-height: 1.1; white-space: nowrap; }
+.timed-todo-title-line { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
 .timed-todo-title { display: block; min-width: 0; overflow: hidden; font-size: 0.9rem; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.kakao-linked-mark { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 1rem; height: 1rem; border-radius: 0.25rem; background: #fee500; color: #3c1e1e; font-size: 0.75rem; font-weight: 700; line-height: 1; }
+.kakao-linked-badge { display: inline-block; width: fit-content; padding: 0.08rem 0.35rem; border-radius: 0.35rem; background: #fee500; color: #3c1e1e; font-size: 0.65rem; font-weight: 700; line-height: 1.25; white-space: nowrap; }
+.kakao-connect-row { display: flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
+.kakao-connect-row a { font-size: 0.8rem; }
+@media (max-width: 400px) {
+  .kakao-connect-row { gap: 0.25rem; }
+  .kakao-connect-row button, .kakao-connect-row a { font-size: 0.7rem; }
+}
+.todo-detail-tags { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .timed-todo-tag { display: inline-flex; flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .todo-important-icon { display: inline-flex; width: 0.88rem; flex: 0 0 0.88rem; align-items: center; justify-content: center; margin-right: 0.2rem; color: var(--color-accent); font-style: normal; vertical-align: -0.08em; }
 .todo-important-star { font-size: 0.9em; line-height: 1; }
@@ -678,6 +688,7 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .markdown-preview th, .markdown-preview td { padding: 0.3rem 0.4rem; border: 1px solid var(--color-border); text-align: left; vertical-align: top; }
 .markdown-preview th { background: var(--color-background-muted); }
 .todo-title-important-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.65rem; }
+.todo-date-time-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.65rem; }
 .todo-title-important-row > .astryx-checkbox-input { margin-bottom: 0.25rem; }
 .astryx-text-area:focus-within { border-color: var(--color-accent); box-shadow: none; }
 .astryx-text-area textarea:focus-visible { outline: none; box-shadow: none; }
@@ -724,6 +735,15 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .health-entry-copy small,
 .health-entry-kcal { color: var(--color-text-secondary); font-size: 0.6rem; white-space: nowrap; }
 .health-entry-kcal { font-variant-numeric: tabular-nums; }
+.health-meal-card { width: 100%; padding: 0.4rem; border: 1px solid var(--color-border); border-radius: 0.45rem; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.health-meal-card:hover { background: var(--color-accent-muted); }
+.health-meal-detail { overflow-y: auto; }
+.health-detail-heading { flex-wrap: wrap; }
+.health-detail-heading h2 { min-width: 0; overflow-wrap: anywhere; }
+.health-detail-actions { display: flex; flex: 0 0 auto; gap: 0.2rem; margin-left: auto; }
+.health-meal-detail p { margin: 0; }
+.health-meal-detail > ul:not(.health-photo-list) { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+.health-meal-detail > ul:not(.health-photo-list) li { display: flex; justify-content: space-between; gap: 1rem; }
 .health-entry-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 0.05rem; }
 .health-icon-button { display: grid; width: 1.55rem; height: 1.55rem; flex: 0 0 auto; place-items: center; padding: 0.25rem; border: 0; border-radius: 0.4rem; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
 .health-icon-button:hover { background: var(--color-accent-muted); color: var(--color-text-primary); }
@@ -740,15 +760,24 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .health-workout-copy strong { overflow: hidden; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
 .health-workout-copy small { overflow: hidden; color: var(--color-text-secondary); font-size: 0.62rem; text-overflow: ellipsis; white-space: nowrap; }
 .health-workout-copy .health-workout-detail { display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
+.health-workout-preview-title, .health-workout-preview-detail { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.health-workout-preview-title { flex: 1 1 auto; min-width: 0; overflow: hidden; font-size: 0.72rem; font-weight: bold; text-overflow: ellipsis; white-space: nowrap; }
+.health-workout-copy .health-workout-preview-detail { color: var(--color-text-secondary); font-size: 0.62rem; }
+.health-workout-preview-content { max-height: min(68dvh, 44rem); overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .health-workout-row.is-skipped .health-workout-copy > strong,
 .health-workout-row.is-skipped .health-workout-detail { opacity: 0.62; }
 .health-workout-row.is-skipped .health-workout-copy strong { text-decoration: line-through; }
+.health-workout-row.is-skipped .health-workout-preview-title { text-decoration: line-through; }
 .health-status-control { display: flex; min-width: 0; align-items: center; gap: 0.05rem; padding: 0.1rem; border: 1px solid var(--color-border); border-radius: 0.55rem; }
 .health-status-control button { min-height: 1.65rem; padding: 0.2rem 0.3rem; border: 1px solid transparent; border-radius: 0.4rem; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 0.6rem; cursor: pointer; }
 .health-status-control button.is-selected { border-color: var(--planner-accent-secondary); background: var(--planner-accent-secondary); color: var(--color-background-surface); }
 .health-workout-row.is-skipped .health-status-control button.is-selected { border-color: var(--color-border); background: var(--color-border); color: var(--color-text-secondary); }
 .health-empty-message { margin: 0; padding: 0.25rem 0; color: var(--color-text-secondary); font-size: 0.68rem; }
-.health-workout-slot .health-workout-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.1rem; }
+.health-workout-slot .health-workout-row { position: relative; display: block; }
+.health-workout-slot .health-workout-card { gap: 0.15rem; }
+.health-workout-slot .health-workout-card > strong { min-height: 2rem; padding-right: 10rem; align-content: center; }
+.health-workout-slot .health-status-control { position: absolute; top: 0.5rem; right: 0.25rem; }
+.health-workout-slot .health-workout-row.is-skipped .health-workout-card { opacity: 0.62; }
 .health-workout-slot { grid-column: 1 / -1; }
 .health-workout-slot .health-entry-actions { grid-column: 2; grid-row: 1; }
 .health-record-kind-options { display: grid; gap: 0.45rem; }
@@ -806,6 +835,8 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .health-latest-label { color: var(--color-accent) !important; font-weight: 700; }
 .health-weekly-workouts .health-workout-row { grid-template-columns: minmax(0, 1fr) auto; }
 .health-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
+.health-date-time-field { display: grid; min-width: 0; gap: 0.25rem; font-size: 0.875rem; font-weight: 500; }
+.health-date-time-field > section { display: flex; align-items: center; justify-content: space-between; }
 .health-editor-form .planner-date-field { display: grid; min-width: 0; gap: 0.25rem; color: var(--color-text-primary); font-size: 0.875rem; font-weight: 500; }
 .health-editor-form textarea { resize: none; }
 .meal-item-editor { display: grid; min-width: 0; gap: 0.55rem; padding: 0.7rem; border: 1px solid var(--color-border); border-radius: 0.7rem; background: var(--color-background-muted); }
@@ -867,6 +898,9 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .week-day-content { display: grid; align-content: start; gap: 0.35rem; }
 .week-day-header { display: flex; width: 100%; min-width: 0; align-items: center; gap: 0.35rem; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .week-day-header strong { flex: 0 0 auto; font-size: 0.85rem; }
+.weekly-view .week-day-header .health-marker.is-meal,
+.weekly-view .week-day-header .health-marker.is-workout-done { display: none; }
+.weekly-view .week-day-header .health-day-markers:not(:has(> .health-marker.is-workout-planned, > .health-marker.is-inbody)) { display: none; }
 .week-day-summary { flex: 0 0 auto; margin-left: auto; color: var(--color-text-secondary); font-size: 0.68rem; white-space: nowrap; }
 .week-subsection { display: grid; min-width: 0; gap: 0.3rem; }
 .week-subsection h3 { margin: 0; color: var(--color-text-secondary); font-size: 0.68rem; font-weight: 650; }
@@ -876,8 +910,8 @@ html[data-planner-theme="raze"] .current-time-badge { color: var(--planner-accen
 .week-item.is-done { opacity: 0.58; text-decoration: line-through; }
 .week-timed-group,
 .week-untimed-group { display: grid; min-width: 0; gap: 0.35rem; }
-.week-untimed-group { padding-top: 0.4rem; border-top: 1px solid var(--color-border); }
-.weekly-routine-cell { min-width: 0; max-width: 100%; }
+.weekly-routine-cell { display: flex; min-width: 0; max-width: 100%; }
+.weekly-routine-cell > .astryx-card { flex: 1 1 auto; }
 .weekly-routine-cell .planner-panel,
 .weekly-routine-cell .routine-grid-panel { min-width: 0; max-width: 100%; }
 .weekly-routine-cell .routine-grid-scroll {
@@ -962,7 +996,8 @@ html[data-planner-theme="raze"] .calendar-cell.is-selected { border-color: var(-
 .calendar-item:hover { background: var(--color-background-muted); }
 .calendar-item.is-done .calendar-item-label { color: var(--color-text-secondary); text-decoration: line-through; }
 .calendar-item time { display: block; max-width: 100%; overflow: hidden; color: var(--planner-accent-secondary); font-size: 0.58rem; line-height: 1.15; text-overflow: ellipsis; white-space: nowrap; }
-.calendar-item-label { display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-item-title-line { display: flex; align-items: center; gap: 0.2rem; max-width: 100%; min-width: 0; }
+.calendar-item-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-item-label .todo-important-icon { margin-right: 0.15rem; vertical-align: -0.08em; }
 .calendar-cell small.calendar-item-more { margin-top: 0; padding-left: 0.2rem; color: var(--color-text-secondary); }
 .month-day-dialog > div { flex: 1 1 auto; min-height: 0; max-height: 100%; overflow: hidden; }
@@ -979,6 +1014,7 @@ html[data-planner-theme="raze"] .calendar-cell.is-selected { border-color: var(-
 
 .settings-dialog-content { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; max-height: 100%; gap: 1rem; overflow: hidden; }
 .settings-dialog-content > .dialog-heading { flex: 0 0 auto; }
+.settings-header-actions { display: flex; gap: 0.2rem; margin-left: auto; }
 .settings-tabs { display: grid; flex: 0 0 auto; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.25rem; padding: 0.25rem; border: 1px solid var(--color-border); border-radius: 0.75rem; background: var(--color-background-muted); }
 .settings-tabs button { min-width: 0; min-height: 2.25rem; padding: 0.3rem; border: 1px solid transparent; border-radius: 0.55rem; background: transparent; color: var(--color-text-primary); font: inherit; font-size: 0.82rem; font-weight: 600; }
 .settings-tabs button.is-selected { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-on-accent); }
@@ -1158,7 +1194,7 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
     width: 100%;
     box-sizing: border-box;
     min-width: 0;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 0.1rem;
     padding: 0.25rem max(0.4rem, env(safe-area-inset-right)) calc(0.25rem + env(safe-area-inset-bottom)) max(0.4rem, env(safe-area-inset-left));
     border: 1px solid var(--color-border);
@@ -1446,10 +1482,12 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
   .health-icon-button { width: 2.25rem; height: 2.25rem; padding: 0.55rem; }
   .health-status-control button { min-height: 2rem; padding: 0.2rem 0.6rem; font-size: 0.7rem; }
   .health-entry-copy strong,
-  .health-workout-copy strong { font-size: 0.82rem; }
+  .health-workout-copy strong,
+  .health-workout-preview-title { font-size: 0.82rem; }
   .health-entry-copy small,
   .health-entry-kcal,
-  .health-workout-copy small { font-size: 0.7rem; }
+  .health-workout-copy small,
+  .health-workout-copy .health-workout-preview-detail { font-size: 0.7rem; }
 }
 @media (max-width: 560px) {
   .health-meal-grid { grid-template-columns: minmax(0, 1fr); }

@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import io
+import json
+import time
+import unittest
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from starlette.requests import Request
+
+from backend import kakao_calendar
+
+
+class KakaoCalendarTests(unittest.TestCase):
+    def setUp(self):
+        kakao_calendar.sessions.clear()
+        kakao_calendar.sessions["session"] = {"account_id": "42", "expires": time.monotonic() + 1000, "tokens": {"access_token": "token"}}
+        self.request = Request({"type": "http", "method": "POST", "path": "/api/kakao/todos/a", "headers": [(b"origin", b"https://planner.example"), (b"cookie", b"kakao_session=session")]})
+        self.todo = {"id": "a", "title": "회의", "date": "2026-12-08", "startTime": "15:00", "durationMin": 30, "memo": "메모"}
+
+    def test_create_then_update_same_event(self):
+        sent = []
+        def api(request, timeout):
+            sent.append(request)
+            return io.BytesIO(json.dumps({"event_id": "event-1"}).encode())
+        def save(change):
+            change({"todos": [self.todo]})
+        with patch.object(kakao_calendar, "redirect_uri", "https://planner.example/api/kakao/callback"), patch.object(kakao_calendar.state_store, "read_state", return_value={"todos": [self.todo]}), patch.object(kakao_calendar.state_store, "update_state", side_effect=save), patch.object(kakao_calendar, "urlopen", side_effect=api):
+            self.assertFalse(kakao_calendar.send_todo("a", self.request)["updated"])
+            self.assertTrue(kakao_calendar.send_todo("a", self.request)["updated"])
+        self.assertTrue(sent[0].full_url.endswith("/create/event"))
+        self.assertTrue(sent[1].full_url.endswith("/update/event/host"))
+        from urllib.parse import parse_qs
+        event = json.loads(parse_qs(sent[0].data.decode())["event"][0])
+        self.assertEqual(event["time"]["start_at"], "2026-12-08T06:00:00Z")
+        self.assertEqual(event["time"]["end_at"], "2026-12-08T06:30:00Z")
+
+    def test_invalid_time_and_cross_origin_are_rejected(self):
+        self.todo["startTime"] = "15:01"
+        with patch.object(kakao_calendar, "redirect_uri", "https://planner.example/api/kakao/callback"), patch.object(kakao_calendar.state_store, "read_state", return_value={"todos": [self.todo]}), patch.object(kakao_calendar, "urlopen") as api:
+            with self.assertRaises(HTTPException) as failure:
+                kakao_calendar.send_todo("a", self.request)
+            self.assertEqual(failure.exception.status_code, 422)
+            api.assert_not_called()
+            self.request.scope["headers"] = [(b"origin", b"https://evil.example"), (b"cookie", b"kakao_session=session")]
+            other = Request(self.request.scope)
+            with self.assertRaises(HTTPException) as failure:
+                kakao_calendar.send_todo("a", other)
+            self.assertEqual(failure.exception.status_code, 403)
+
+    def test_multiday_all_day_event_includes_end_date(self):
+        from urllib.parse import parse_qs
+        self.todo.update(date="2027-01-09", startTime=None, durationMin=None, endDate="2027-01-10", endTime=None)
+        sent = []
+        def api(request, timeout):
+            sent.append(request)
+            return io.BytesIO(b'{"event_id":"event-1"}')
+        with patch.object(kakao_calendar, "redirect_uri", "https://planner.example/api/kakao/callback"), patch.object(kakao_calendar.state_store, "read_state", return_value={"todos": [self.todo]}), patch.object(kakao_calendar.state_store, "update_state"), patch.object(kakao_calendar, "urlopen", side_effect=api):
+            kakao_calendar.send_todo("a", self.request)
+        event = json.loads(parse_qs(sent[0].data.decode())["event"][0])
+        self.assertEqual(event["time"]["start_at"], "2027-01-09T00:00:00Z")
+        self.assertEqual(event["time"]["end_at"], "2027-01-11T00:00:00Z")
+        self.assertTrue(event["time"]["all_day"])
+
+    def test_multiday_timed_event_uses_end_datetime(self):
+        from urllib.parse import parse_qs
+        self.todo.update(date="2027-01-09", startTime="19:00", durationMin=None, endDate="2027-01-11", endTime="10:00")
+        sent = []
+        def api(request, timeout):
+            sent.append(request)
+            return io.BytesIO(b'{"event_id":"event-1"}')
+        with patch.object(kakao_calendar, "redirect_uri", "https://planner.example/api/kakao/callback"), patch.object(kakao_calendar.state_store, "read_state", return_value={"todos": [self.todo]}), patch.object(kakao_calendar.state_store, "update_state"), patch.object(kakao_calendar, "urlopen", side_effect=api):
+            kakao_calendar.send_todo("a", self.request)
+        event = json.loads(parse_qs(sent[0].data.decode())["event"][0])
+        self.assertEqual(event["time"]["end_at"], "2027-01-11T01:00:00Z")
+
