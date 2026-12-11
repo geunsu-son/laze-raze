@@ -15,7 +15,7 @@ import type { usePlanner } from "./App";
 import { type DiaryEntry, type HealthOverview, type HealthPhoto, type HealthRecord, type InBody, type Meal, type MealItem, type PlannerState, type Tag, type Todo, type Workout } from "./types";
 
 type Actions = Pick<ReturnType<typeof usePlanner>,
-  "reload" | "updatePrefs" | "addTodo" | "patchTodo" | "deleteTodo" |
+  "reload" | "updatePrefs" | "addTodo" | "patchTodo" | "deleteTodo" | "searchTodos" |
   "addRoutine" | "toggleRoutine" | "deleteRoutine" | "saveNote" | "saveDiary" |
   "saveHealthWeek" |
   "addMeal" | "patchMeal" | "deleteMeal" | "addWorkout" | "patchWorkout" | "deleteWorkout" |
@@ -126,18 +126,80 @@ function TodoTagPicker({ tags, tagIds, primaryTagId, onChange }: { tags: Tag[]; 
   </section>;
 }
 
-function TodoDetail({ todo, tags, onClose, onEdit, onDelete, onToggleDone }: { todo: Todo; tags: Tag[]; onClose: () => void; onEdit: () => void; onDelete: () => boolean | void; onToggleDone: (done: boolean) => void }) {
+function TodoDetail({ todo, tags, actions, onClose, onEdit, onDelete, onToggleDone }: { todo: Todo; tags: Tag[]; actions: Actions; onClose: () => void; onEdit: () => void; onDelete: () => boolean | void; onToggleDone: (done: boolean) => void }) {
+  const [duplicating, setDuplicating] = useState(false);
   const linked = Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0;
+  if (duplicating) return <TodoComposer date={todo.date ?? ""} actions={actions} tags={tags} initialTodo={todo} onClose={onClose} />;
   return <Dialog isOpen aria-label="일정 상세" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
     <section className="editor-dialog-content todo-memo-dialog-content">
-      <header className="dialog-heading health-detail-heading"><h2>{todo.title}</h2><section className="health-detail-actions"><Button label="수정" variant="secondary" onClick={onEdit} /><Button label="삭제" variant="secondary" onClick={() => { if (onDelete() !== false) onClose(); }} /><Button label="닫기" variant="secondary" onClick={onClose} /></section></header>
-      <p>{[todo.date ? formatDate(todo.date) + (todo.endDate && todo.endDate !== todo.date ? ` ~ ${formatDate(todo.endDate)}` : "") : "날짜 없음", todo.startTime ? timeRange(todo) : "시간 미지정", todo.done ? "완료" : "진행 중"].join(" · ")}</p>
-      <CheckboxInput label="완료" value={todo.done} onChange={onToggleDone} />
+      <header className="dialog-heading health-detail-heading todo-detail-heading"><section className="todo-detail-title"><h2>{todo.important && <TodoImportantIcon />}<span className="todo-detail-title-text">{todo.title}</span>{linked && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</h2><p className="todo-detail-schedule">{[todo.date ? formatDate(todo.date) + (todo.endDate && todo.endDate !== todo.date ? ` ~ ${formatDate(todo.endDate)}` : "") : "날짜 없음", todo.startTime ? timeRange(todo) : "시간 미지정"].join(" · ")}</p></section><section className="health-detail-actions todo-detail-actions"><CheckboxInput label="완료" isLabelHidden value={todo.done} onChange={onToggleDone} /><Button label="복제" size="sm" variant="secondary" onClick={() => setDuplicating(true)} /><Button label="수정" size="sm" variant="secondary" onClick={onEdit} /><Button label="삭제" size="sm" variant="secondary" onClick={() => { if (onDelete() !== false) onClose(); }} /></section></header>
       {todo.tagIds.length > 0 && <section className="todo-detail-tags">{todo.tagIds.map((id) => { const tag = tags.find((item) => item.id === id); return tag ? <TagChip key={id} tag={tag} /> : null; })}</section>}
-      {linked && <p><span className="kakao-linked-badge">카카오 연동 기록 있음</span> · <a href="https://calendar.kakao.com/" target="_blank" rel="noreferrer">톡캘린더 열기 ↗</a></p>}
-      {todo.memo.trim() ? <MarkdownPreview value={todo.memo} /> : <p className="empty-copy">메모가 없습니다.</p>}
+      {todo.memo.trim() && <MarkdownPreview value={todo.memo} />}
     </section>
   </Dialog>;
+}
+
+export function TodoSearch({ data, actions, onClose }: { data: PlannerState; actions: Actions; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [viewingId, setViewingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [results, setResults] = useState<Todo[]>([]);
+  const [recentTodos, setRecentTodos] = useState<Todo[]>([]);
+  const [submitted, setSubmitted] = useState("");
+  const [healthPreview, setHealthPreview] = useState<{ kind: "meal"; id: string } | { kind: "workout"; id: string } | null>(null);
+  const [healthEditor, setHealthEditor] = useState<{ kind: "meal" | "workout"; record: Meal | Workout; duplicate?: boolean } | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const selected = data.todos.find((todo) => todo.id === (viewingId ?? editingId));
+  useEffect(() => {
+    let active = true;
+    void actions.searchTodos("").then((rows) => { if (active) setRecentTodos(rows); }).catch(() => { if (active) setSearchError("최근 기록을 불러오지 못했습니다."); });
+    return () => { active = false; };
+  }, []);
+  const search = async (event: FormEvent) => {
+    event.preventDefault();
+    const keyword = query.trim();
+    if (!keyword || searching) return;
+    setSearching(true);
+    setSearchError("");
+    try { setResults(await actions.searchTodos(keyword)); setSubmitted(keyword); }
+    catch { setSearchError("검색하지 못했습니다. 다시 시도해 주세요."); }
+    finally { setSearching(false); }
+  };
+  const keyword = submitted.toLocaleLowerCase();
+  const meals = submitted ? data.meals.filter((meal) => [meal.title, meal.content, meal.comment, meal.mealType, ...meal.items.map((item) => item.name ?? "")].some((value) => value.toLocaleLowerCase().includes(keyword))) : data.meals;
+  const workouts = submitted ? data.workouts.filter((workout) => [workout.title, workout.content, workout.comment, workout.workoutKind, workout.status].some((value) => value.toLocaleLowerCase().includes(keyword))) : data.workouts;
+  const todos = (submitted ? results : recentTodos).map((todo) => data.todos.find((item) => item.id === todo.id)).filter((todo): todo is Todo => Boolean(todo));
+  const orderedResults = [
+    ...todos.map((item) => ({ kind: "todo" as const, item })),
+    ...meals.map((item) => ({ kind: "meal" as const, item })),
+    ...workouts.map((item) => ({ kind: "workout" as const, item })),
+  ].sort((a, b) => submitted ? (b.item.date ?? "").localeCompare(a.item.date ?? "") : b.item.updatedAt.localeCompare(a.item.updatedAt));
+  if (!submitted) orderedResults.splice(10);
+  const meal = healthPreview?.kind === "meal" ? data.meals.find((item) => item.id === healthPreview.id) : undefined;
+  const workout = healthPreview?.kind === "workout" ? data.workouts.find((item) => item.id === healthPreview.id) : undefined;
+
+  if (viewingId && selected) return <TodoDetail todo={selected} tags={data.tags} actions={actions} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(selected.id)} onToggleDone={(done) => actions.patchTodo(selected.id, { done })} />;
+  if (editingId && selected) return <TodoEditor todo={selected} tags={data.tags} onSave={(changes) => actions.patchTodo(selected.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(selected.id)} onSynced={() => actions.reload(true)} />;
+  if (healthEditor) return <HealthRecordEditor date={healthEditor.record.date} initialKind={healthEditor.kind} record={healthEditor.record} duplicate={healthEditor.duplicate} actions={actions} onClose={() => setHealthEditor(null)} />;
+  if (meal) return <HealthDetail kind="meal" record={meal} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "meal", record: meal, duplicate }); setHealthPreview(null); }} />;
+  if (workout) return <HealthDetail kind="workout" record={workout} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "workout", record: workout, duplicate }); setHealthPreview(null); }} />;
+  return <Dialog isOpen aria-label="검색" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
+    <section className="editor-dialog-content">
+      <form className="search-form" onSubmit={search}><TextInput label="검색어" isLabelHidden type="search" value={query} onChange={setQuery} placeholder="할일, 식단, 운동 검색" hasAutoFocus hasClear /><Button label="검색" type="submit" variant="primary" isLoading={searching} /></form>
+      {(searching || searchError) && <p aria-live="polite">{searching ? "검색 중..." : searchError}</p>}
+      {!searching && !searchError && <ul className="todo-search-results">
+        {orderedResults.map((result) => result.kind === "todo" ? <li key={`todo-${result.item.id}`}><button type="button" onClick={() => setViewingId(result.item.id)}><span className="search-result-title"><span className="search-result-badge is-todo">할일</span><strong>{result.item.title}</strong></span><span className="search-result-meta"><small>{result.item.date ? formatDate(result.item.date) : "날짜 없음"}</small><span className="search-result-badge">{result.item.done ? "완료" : "미완료"}</span>{result.item.tagIds.map((id) => { const tag = data.tags.find((item) => item.id === id); return tag ? <TagChip key={id} tag={tag} /> : null; })}</span></button></li> : result.kind === "meal" ? <li key={`meal-${result.item.id}`}><button type="button" onClick={() => setHealthPreview({ kind: "meal", id: result.item.id })}><span className="search-result-title"><span className="search-result-badge is-meal">식단</span><strong>{result.item.items.filter((food) => food.kind === "food" && food.name).map((food) => food.name).join(", ") || result.item.title || "메뉴 미입력"}</strong></span><span className="search-result-meta"><small>{formatDate(result.item.date)}</small><span className="search-result-badge">{result.item.mealType}</span></span></button></li> : <li key={`workout-${result.item.id}`}><button type="button" onClick={() => setHealthPreview({ kind: "workout", id: result.item.id })}><span className="search-result-title"><span className="search-result-badge is-workout">운동</span><strong>{result.item.title}</strong></span><span className="search-result-meta"><small>{formatDate(result.item.date)}</small><span className="search-result-badge">{result.item.status}</span></span></button></li>)}
+      </ul>}
+      {!searching && !searchError && submitted && !todos.length && !meals.length && !workouts.length && <p>검색 결과가 없습니다.</p>}
+    </section>
+  </Dialog>;
+}
+
+function TodoImportantToggle({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) {
+  return <button type="button" className={"todo-important-toggle" + (value ? " is-on" : "")} aria-pressed={value} aria-label="중요" title="중요" onClick={() => onChange(!value)}>
+    <TodoImportantIcon decorative />
+  </button>;
 }
 
 function TodoEditor({ todo, tags, onSave, onClose, onDelete, onSynced }: { todo: Todo; tags: Tag[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void; onDelete?: () => boolean | void; onSynced: () => Promise<void> }) {
@@ -181,7 +243,7 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete, onSynced }: { todo:
     <section className="editor-dialog-content">
       <header className="dialog-heading"><h2>할일 수정</h2></header>
       <form className="editor-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
-        <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} /><CheckboxInput label="중요" value={important} onChange={setImportant} /></section>
+        <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} /><TodoImportantToggle value={important} onChange={setImportant} /></section>
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} />
         <section className="todo-date-time-row"><label className="planner-date-field"><span>시작일</span><input className="planner-date-control" type="date" value={date} onChange={(event) => { const value = event.currentTarget.value; if (!endDate || endDate === date) setEndDate(value); setDate(value); }} /></label><label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={startTime} onChange={(event) => setStartTime(event.currentTarget.value)} /></label></section>
         <section className="todo-date-time-row"><label className="planner-date-field"><span>종료일</span><input className="planner-date-control" type="date" value={endDate} onChange={(event) => setEndDate(event.currentTarget.value)} /></label><label className="planner-date-field"><span>종료 시간</span><input className="planner-date-control" type="time" value={endTime} onChange={(event) => setEndTime(event.currentTarget.value)} /></label></section>
@@ -203,7 +265,7 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete, onSynced }: { todo:
             setKakaoBusy(true);
             try {
               const response = await fetch(`/api/kakao/todos/${encodeURIComponent(todo.id)}`, { method: "POST" });
-              if (response.status === 401) { window.location.assign("/api/kakao/connect"); return; }
+              if (response.status === 401) { sessionStorage.setItem("kakao-pending-todo", todo.id); window.location.assign("/api/kakao/connect"); return; }
               const result = await response.json() as { detail?: string; updated?: boolean };
               if (!response.ok) throw new Error(result.detail || "카카오 일정 전송에 실패했습니다.");
               await onSynced();
@@ -222,23 +284,24 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete, onSynced }: { todo:
   </Dialog>;
 }
 
-function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, onClose }: { date: string; startTime?: string; durationMin?: number; actions: Actions; tags: Tag[]; onClose: () => void }) {
-  const [title, setTitle] = useState("");
-  const [tagIds, setTagIds] = useState<string[]>([]);
-  const [primaryTagId, setPrimaryTagId] = useState<string | null>(null);
-  const [important, setImportant] = useState(false);
+function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, initialTodo, onClose }: { date: string; startTime?: string; durationMin?: number; actions: Actions; tags: Tag[]; initialTodo?: Todo; onClose: () => void }) {
+  const [title, setTitle] = useState(initialTodo?.title ?? "");
+  const [tagIds, setTagIds] = useState<string[]>(initialTodo?.tagIds ?? []);
+  const [primaryTagId, setPrimaryTagId] = useState<string | null>(initialTodo?.primaryTagId ?? null);
+  const [important, setImportant] = useState(initialTodo?.important ?? false);
   const [todoDate, setTodoDate] = useState(date);
-  const [time, setTime] = useState(startTime);
-  const initialEnd = date && startTime ? new Date(new Date(`${date}T${startTime}:00Z`).getTime() + durationMin * 60000).toISOString() : "";
-  const [endDate, setEndDate] = useState(initialEnd ? initialEnd.slice(0, 10) : date);
-  const [endTime, setEndTime] = useState(initialEnd ? initialEnd.slice(11, 16) : "");
+  const [time, setTime] = useState(initialTodo?.startTime ?? startTime);
+  const initialStartTime = initialTodo?.startTime ?? startTime;
+  const initialEnd = date && initialStartTime ? new Date(new Date(`${date}T${initialStartTime}:00Z`).getTime() + (initialTodo?.durationMin ?? durationMin) * 60000).toISOString() : "";
+  const [endDate, setEndDate] = useState(initialTodo?.endDate ?? (initialEnd ? initialEnd.slice(0, 10) : date));
+  const [endTime, setEndTime] = useState(initialTodo?.endTime ?? (initialEnd ? initialEnd.slice(11, 16) : ""));
   const [dateError, setDateError] = useState("");
-  const [memo, setMemo] = useState("");
+  const [memo, setMemo] = useState(initialTodo?.memo ?? "");
   const [busy, setBusy] = useState(false);
 
-  return <Dialog isOpen aria-label="할일 추가" onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(94dvh, 920px)" padding={4}>
+  return <Dialog isOpen aria-label={initialTodo ? "할일 복제" : "할일 추가"} onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(94dvh, 920px)" padding={4}>
     <section className="editor-dialog-content">
-      <header className="dialog-heading"><h2>할일 추가</h2></header>
+      <header className="dialog-heading"><h2>{initialTodo ? "할일 복제" : "할일 추가"}</h2></header>
       <form className="editor-form" onSubmit={async (event) => {
         event.preventDefault();
         const cleanTitle = title.trim();
@@ -285,8 +348,8 @@ function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, sh
 
   return <>
     <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density={density} variant={variant} showTime={showTime} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onView={() => setViewing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
-    {viewing && <TodoDetail todo={todo} tags={tags} onClose={() => setViewing(false)} onEdit={() => { setViewing(false); setEditing(true); }} onDelete={() => actions.deleteTodo(todo.id)} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} />}
-    {editing && <TodoEditor todo={todo} tags={tags} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} onSynced={actions.reload} />}
+    {viewing && <TodoDetail todo={todo} tags={tags} actions={actions} onClose={() => setViewing(false)} onEdit={() => { setViewing(false); setEditing(true); }} onDelete={() => actions.deleteTodo(todo.id)} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} />}
+    {editing && <TodoEditor todo={todo} tags={tags} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} onSynced={() => actions.reload(true)} />}
   </>;
 }
 
@@ -326,7 +389,7 @@ function TodoSection({ data, actions, date, includeTimed = false, onTodoDragEnd 
   };
 
   return <Panel title="할일" className={"daily-todos " + (includeTimed ? "is-mobile-all " : "") + (dropTarget ? "is-drop-target" : "")} id="daily-todos" onAdd={() => setAdding(true)} onDragEnter={handleDragOver} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
-    <section className="todo-list">{visible.length ? visible.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} allowDrag={!todo.startTime} onTodoDragEnd={onTodoDragEnd} />) : <p className="empty-copy">{all.length ? "시간 지정 할일은 시간표에 표시됩니다." : "할 일이 없습니다."}</p>}</section>
+    <section className="todo-list">{visible.length ? visible.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} allowDrag={!todo.startTime} onTodoDragEnd={onTodoDragEnd} />) : all.length ? <p className="empty-copy">시간 지정 할일은 시간표에 표시됩니다.</p> : <button type="button" className="health-empty-slot" onClick={() => setAdding(true)}>+ 할일 추가</button>}</section>
     {adding && <TodoComposer date={date} actions={actions} tags={tags} onClose={() => setAdding(false)} />}
   </Panel>;
 }
@@ -573,8 +636,8 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
       </section>
       {current && <p className="current-time-line" style={{ top: currentTop + "px" }} aria-hidden="true"><span className="current-time-badge">{current}</span><span className="current-time-rule" /></p>}
     </section>
-    {viewingId && data.todos.find((todo) => todo.id === viewingId) && <TodoDetail todo={data.todos.find((todo) => todo.id === viewingId)!} tags={tags} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(viewingId)} onToggleDone={(done) => actions.patchTodo(viewingId, { done })} />}
-    {editing && <TodoEditor todo={editing} tags={tags} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(editing.id)} onSynced={actions.reload} />}
+    {viewingId && data.todos.find((todo) => todo.id === viewingId) && <TodoDetail todo={data.todos.find((todo) => todo.id === viewingId)!} tags={tags} actions={actions} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(viewingId)} onToggleDone={(done) => actions.patchTodo(viewingId, { done })} />}
+    {editing && <TodoEditor todo={editing} tags={tags} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(editing.id)} onSynced={() => actions.reload(true)} />}
     {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3><section className="todo-list">{offHours.map((todo) => <TimedTodoRow key={todo.id} todo={todo} primaryTag={primaryTagFor(todo, tags)} variant="list" showTime onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onView={() => setViewingId(todo.id)} onDelete={() => actions.deleteTodo(todo.id)} />)}</section></section>}
     {addingAt && <TodoComposer date={date} startTime={addingAt} durationMin={30} actions={actions} tags={tags} onClose={() => setAddingAt(null)} />}
   </Panel>;
@@ -688,6 +751,28 @@ function HealthIconButton({ label, kind, onClick }: { label: string; kind: "edit
   </button>;
 }
 
+function HealthDetail({ kind, record, onClose, onEdit }: { kind: "meal"; record: Meal; onClose: () => void; onEdit: (duplicate?: boolean) => void } | { kind: "workout"; record: Workout; onClose: () => void; onEdit: (duplicate?: boolean) => void }) {
+  if (kind === "meal") return <Dialog isOpen aria-label="식사 상세" onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
+    <section className="editor-dialog-content health-meal-detail">
+      <header className="dialog-heading health-detail-heading"><h2>식사 상세</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => onEdit(true)} /><Button label="수정" variant="secondary" onClick={() => onEdit()} /></section></header>
+      <p>{[formatDate(record.date), record.time, record.mealType].filter(Boolean).join(" · ")}</p>
+      <ul>{record.items.map((item) => <li key={item.id}><span>{item.kind === "adjustment" ? "기타 kcal · 합계 보정" : item.name || "메뉴 미입력"}</span><span>{item.kcal == null ? "열량 미확인" : `${item.kcal.toLocaleString("ko-KR")} kcal`}</span></li>)}</ul>
+      <strong>합계 {record.kcal == null ? "—" : `${record.kcal.toLocaleString("ko-KR")} kcal`}</strong>
+      {record.content && <p>{record.content}</p>}{record.comment && <p>{record.comment}</p>}
+      {record.photos.length > 0 && <ul className="health-photo-list">{record.photos.map((photo) => <li key={photo.id}><img src={photo.url} alt={photo.name} /><small>{photo.name}</small></li>)}</ul>}
+    </section>
+  </Dialog>;
+  return <Dialog isOpen aria-label="운동 내용 미리보기" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
+    <section className="editor-dialog-content todo-memo-dialog-content">
+      <header className="dialog-heading health-detail-heading"><h2>{record.title}</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => onEdit(true)} /><Button label="수정" variant="secondary" onClick={() => onEdit()} /></section></header>
+      <p>{[formatDate(record.date), record.time, record.workoutKind, record.status].filter(Boolean).join(" · ")}</p>
+      {record.content ? <p className="health-workout-preview-content">{record.content}</p> : <p className="empty-copy">운동 내용이 없습니다.</p>}
+      {record.comment && <p className="health-workout-preview-content">{record.comment}</p>}
+      {record.photos.length > 0 && <ul className="health-photo-list">{record.photos.map((photo) => <li key={photo.id}><img src={photo.url} alt={photo.name} /><small>{photo.name}</small></li>)}</ul>}
+    </section>
+  </Dialog>;
+}
+
 function HealthSection({ data, actions, date }: { data: PlannerState; actions: Actions; date: string }) {
   const [editor, setEditor] = useState<{ kind: HealthKind; record?: HealthRecord; duplicate?: boolean } | null>(null);
   const [previewMeal, setPreviewMeal] = useState<Meal | null>(null);
@@ -741,25 +826,8 @@ function HealthSection({ data, actions, date }: { data: PlannerState; actions: A
         <footer className="dialog-actions"><Button label="취소" variant="secondary" onClick={() => setChoosingRecordKind(false)} /></footer>
       </section>
     </Dialog>}
-    {previewMeal && <Dialog isOpen aria-label="식사 상세" onOpenChange={(open) => { if (!open) setPreviewMeal(null); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
-      <section className="editor-dialog-content health-meal-detail">
-        <header className="dialog-heading health-detail-heading"><h2>식사 상세</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => { setEditor({ kind: "meal", record: previewMeal, duplicate: true }); setPreviewMeal(null); }} /><Button label="수정" variant="secondary" onClick={() => { setEditor({ kind: "meal", record: previewMeal }); setPreviewMeal(null); }} /><Button label="닫기" variant="secondary" onClick={() => setPreviewMeal(null)} /></section></header>
-        <p>{[formatDate(previewMeal.date), previewMeal.time, previewMeal.mealType].filter(Boolean).join(" · ")}</p>
-        <ul>{previewMeal.items.map((item) => <li key={item.id}><span>{item.kind === "adjustment" ? "기타 kcal · 합계 보정" : item.name || "메뉴 미입력"}</span><span>{item.kcal == null ? "열량 미확인" : `${item.kcal.toLocaleString("ko-KR")} kcal`}</span></li>)}</ul>
-        <strong>합계 {previewMeal.kcal == null ? "—" : `${previewMeal.kcal.toLocaleString("ko-KR")} kcal`}</strong>
-        {previewMeal.content && <p>{previewMeal.content}</p>}{previewMeal.comment && <p>{previewMeal.comment}</p>}
-        {previewMeal.photos.length > 0 && <ul className="health-photo-list">{previewMeal.photos.map((photo) => <li key={photo.id}><img src={photo.url} alt={photo.name} /><small>{photo.name}</small></li>)}</ul>}
-      </section>
-    </Dialog>}
-    {previewWorkout && <Dialog isOpen aria-label="운동 내용 미리보기" onOpenChange={(open) => { if (!open) setPreviewWorkout(null); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
-      <section className="editor-dialog-content todo-memo-dialog-content">
-        <header className="dialog-heading health-detail-heading"><h2>{previewWorkout.title}</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => { setEditor({ kind: "workout", record: previewWorkout, duplicate: true }); setPreviewWorkout(null); }} /><Button label="수정" variant="secondary" onClick={() => { setEditor({ kind: "workout", record: previewWorkout }); setPreviewWorkout(null); }} /><Button label="닫기" variant="secondary" onClick={() => setPreviewWorkout(null)} /></section></header>
-        <p>{[formatDate(previewWorkout.date), previewWorkout.time, previewWorkout.workoutKind, previewWorkout.status].filter(Boolean).join(" · ")}</p>
-        {previewWorkout.content ? <p className="health-workout-preview-content">{previewWorkout.content}</p> : <p className="empty-copy">운동 내용이 없습니다.</p>}
-        {previewWorkout.comment && <p className="health-workout-preview-content">{previewWorkout.comment}</p>}
-        {previewWorkout.photos.length > 0 && <ul className="health-photo-list">{previewWorkout.photos.map((photo) => <li key={photo.id}><img src={photo.url} alt={photo.name} /><small>{photo.name}</small></li>)}</ul>}
-      </section>
-    </Dialog>}
+    {previewMeal && <HealthDetail kind="meal" record={previewMeal} onClose={() => setPreviewMeal(null)} onEdit={(duplicate) => { setEditor({ kind: "meal", record: previewMeal, duplicate }); setPreviewMeal(null); }} />}
+    {previewWorkout && <HealthDetail kind="workout" record={previewWorkout} onClose={() => setPreviewWorkout(null)} onEdit={(duplicate) => { setEditor({ kind: "workout", record: previewWorkout, duplicate }); setPreviewWorkout(null); }} />}
     {editor && <HealthRecordEditor date={date} initialKind={editor.kind} record={editor.record} duplicate={editor.duplicate} actions={actions} onClose={() => setEditor(null)} />}
   </>;
 }
@@ -909,6 +977,7 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
   const key = isoWeekKey(data.prefs.date);
   const tags = data.tags;
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [composerDate, setComposerDate] = useState<string | null>(null);
   return <section className="view-page weekly-view">
     <h1 className="visually-hidden">주간 · {formatDate(dates[0])} — {formatDate(dates[6])}</h1>
     <section className="week-grid" aria-label="월요일부터 일요일까지 주간 달력">
@@ -949,7 +1018,7 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
             {todos.length ? <>
               {timed.length > 0 && <section className="week-timed-group" aria-label="시간 지정됨">{timed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} allowDrag density="compact" variant="weekly" showTime className="is-timed" />)}</section>}
               {untimed.length > 0 && <section className="week-untimed-group" aria-label="시간 미지정">{untimed.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} allowDrag density="compact" variant="weekly" showTime={false} className="is-untimed" />)}</section>}
-            </> : <button type="button" className="week-empty-open" onClick={() => actions.updatePrefs({ date, view: "daily" })}>할일 없음</button>}
+            </> : <button type="button" className="week-empty-open" onClick={() => setComposerDate(date)}>+ 할일 추가</button>}
           </section>
         </section>;
       })}
@@ -958,6 +1027,7 @@ export function WeeklyView({ data, actions }: { data: PlannerState; actions: Act
         <TextArea label="이번 주 리뷰 메모" isLabelHidden value={data.weeklyNotes[key]?.text ?? ""} onChange={(text) => actions.saveNote("weekly", key, text)} rows={6} placeholder="이번 주에 기억하고 싶은 점과 다음 주 계획을 적어보세요." />
       </Panel>
     </section>
+    {composerDate && <TodoComposer date={composerDate} actions={actions} tags={tags} onClose={() => setComposerDate(null)} />}
   </section>;
 }
 
@@ -966,7 +1036,7 @@ function MonthDayDialog({ data, actions, date, onClose }: { data: PlannerState; 
   const tags = data.tags;
   return <Dialog isOpen={Boolean(date)} aria-label="하루 상세" className="month-day-dialog" onOpenChange={(open) => { if (!open) onClose(); }} width="min(52rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4} style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
     {date && <section className="month-dialog-content">
-      <header className="dialog-heading"><section><p className="eyebrow">하루 상세</p><h2>{formatDate(date, true)}</h2></section><Button label="닫기" variant="secondary" onClick={onClose} /></header>
+      <header className="dialog-heading"><section><p className="eyebrow">하루 상세</p><h2>{formatDate(date, true)}</h2></section></header>
       <section className="month-dialog-body">
         <section className="dialog-section"><h3>할일</h3>{todos.length ? todos.map((todo) => <TodoCard key={todo.id} todo={todo} actions={actions} tags={tags} />) : <p className="empty-copy">할 일이 없습니다.</p>}</section>
         <section className="dialog-section"><h3>루틴</h3>{data.routines.length ? data.routines.map((routine) => <CheckboxInput key={routine.id} label={routine.name} value={Boolean(data.routineLogs[date]?.[routine.id])} onChange={() => actions.toggleRoutine(routine.id, date)} />) : <p className="empty-copy">등록된 루틴이 없습니다.</p>}</section>
@@ -1015,8 +1085,8 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
     </section></Card>
     <RoutineGrid data={data} actions={actions} dates={routineDates} title="월간 루틴 달성" />
     <MonthDayDialog data={data} actions={actions} date={selectedDay} onClose={() => setSelectedDay(null)} />
-    {selectedTodo && <TodoDetail todo={data.todos.find((todo) => todo.id === selectedTodo.id) ?? selectedTodo} tags={data.tags} onClose={() => setSelectedTodo(null)} onEdit={() => { setEditingTodoId(selectedTodo.id); setSelectedTodo(null); }} onDelete={() => actions.deleteTodo(selectedTodo.id)} onToggleDone={(done) => actions.patchTodo(selectedTodo.id, { done })} />}
-    {editingTodoId && data.todos.find((todo) => todo.id === editingTodoId) && <TodoEditor todo={data.todos.find((todo) => todo.id === editingTodoId)!} tags={data.tags} onSave={(changes) => actions.patchTodo(editingTodoId, changes)} onClose={() => setEditingTodoId(null)} onSynced={actions.reload} />}
+    {selectedTodo && <TodoDetail todo={data.todos.find((todo) => todo.id === selectedTodo.id) ?? selectedTodo} tags={data.tags} actions={actions} onClose={() => setSelectedTodo(null)} onEdit={() => { setEditingTodoId(selectedTodo.id); setSelectedTodo(null); }} onDelete={() => actions.deleteTodo(selectedTodo.id)} onToggleDone={(done) => actions.patchTodo(selectedTodo.id, { done })} />}
+    {editingTodoId && data.todos.find((todo) => todo.id === editingTodoId) && <TodoEditor todo={data.todos.find((todo) => todo.id === editingTodoId)!} tags={data.tags} onSave={(changes) => actions.patchTodo(editingTodoId, changes)} onClose={() => setEditingTodoId(null)} onSynced={() => actions.reload(true)} />}
   </section>;
 }
 

@@ -6,7 +6,6 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { timeMinutes } from "./dates";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { TagChip } from "./TagChip";
-import { memoPreview } from "./memoPreview";
 import type { Tag, Todo } from "./types";
 
 type Density = "comfortable" | "compact";
@@ -41,21 +40,6 @@ function minutesToTime(total: number) {
   return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
 }
 
-function positionMemoTooltip(row: HTMLElement) {
-  const rect = row.getBoundingClientRect();
-  const margin = 8;
-  const bound = row.closest(".planner-panel, .week-day-cell, .calendar-cell, dialog")?.getBoundingClientRect();
-  const maxRight = Math.min(window.innerWidth - margin, bound ? bound.right : window.innerWidth - margin);
-  const left = Math.max(margin, Math.min(rect.left, maxRight - 176));
-  const width = Math.max(176, Math.min(352, maxRight - left));
-  const below = window.innerHeight - rect.bottom;
-  const flip = below < 140 && rect.top > below;
-  row.style.setProperty("--todo-memo-left", left - rect.left + "px");
-  row.style.setProperty("--todo-memo-width", width + "px");
-  row.style.setProperty("--todo-memo-top", (flip ? -6 : rect.height + 6) + "px");
-  row.style.setProperty("--todo-memo-shift", flip ? "-100%" : "0");
-}
-
 export function timeRange(todo: Todo) {
   const start = todo.startTime ?? "09:00";
   return start + "–" + (todo.endTime ?? minutesToTime(timeMinutes(start) + (todo.durationMin ?? 30)));
@@ -73,8 +57,8 @@ function MemoSvg() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 3.5h9l5 5v12H5z" /><path d="M14 3.5v5h5M8 13h8M8 17h8" /></svg>;
 }
 
-export function TodoImportantIcon() {
-  return <i className="todo-important-icon" role="img" aria-label="중요">
+export function TodoImportantIcon({ decorative = false }: { decorative?: boolean }) {
+  return <i className="todo-important-icon" role={decorative ? undefined : "img"} aria-label={decorative ? undefined : "중요"} aria-hidden={decorative || undefined}>
     <small className="todo-important-star" aria-hidden="true">★</small>
     <svg className="todo-important-flame" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.2 1.2c.4 2.1-.4 3.2-1.6 4.5-.8.9-1.5 1.8-1.5 3.2a2.3 2.3 0 0 0 4.6 0c0-.9-.4-1.7-1.1-2.5 2.6 1 4.1 3 4.1 5.1a5.7 5.7 0 0 1-11.4 0c0-2.2 1.2-4 3.3-6.2.9-1 1.6-2 1.8-3.7 0-.2 1.3-.4 1.8-.4Z" /></svg>
   </i>;
@@ -109,13 +93,11 @@ export function TimedTodoRow({
     todo.done ? "is-done" : "",
     className,
   ].filter(Boolean).join(" ");
-  const memo = todo.memo.trim();
-  const memoTooltipId = memo ? `todo-memo-${todo.id}` : undefined;
   const [memoDialogOpen, setMemoDialogOpen] = useState(false);
   const [memoMode, setMemoMode] = useState<"preview" | "edit">("preview");
   const [memoDraft, setMemoDraft] = useState(todo.memo);
 
-  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-describedby={memoTooltipId} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick ?? (onView ? () => onView() : undefined)} onDragStart={onDragStart} onDragEnd={onDragEnd} onMouseEnter={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined} onFocusCapture={memo ? (event) => positionMemoTooltip(event.currentTarget) : undefined}>
+  return <article className={classes} style={style} data-primary-tag-id={primaryTag?.id} aria-hidden={ariaHidden || undefined} draggable={draggable} onClick={onClick ?? (onView ? () => onView() : undefined)} onDragStart={onDragStart} onDragEnd={onDragEnd}>
     <section className="timed-todo-main" role={onView ? "button" : undefined} tabIndex={onView && !ariaHidden ? 0 : undefined} aria-label={onView ? todo.title + " 상세 보기" : undefined} onKeyDown={onView ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onView(); } } : undefined}>
       <section className="timed-todo-copy">
         {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
@@ -132,11 +114,10 @@ export function TimedTodoRow({
       </nav>}
       <CheckboxInput label={todo.title + " 완료"} isLabelHidden className="timed-todo-checkbox" size="sm" value={todo.done} onChange={(done) => onToggleDone?.(done)} />
     </section>
-    {memo && <small id={memoTooltipId} className="todo-memo-tooltip" role="tooltip">{memoPreview(memo)}</small>}
     {onResizePointerDown && <button className="timed-todo-resize" type="button" aria-label={todo.title + " 소요 시간 조절"} onPointerDown={onResizePointerDown} onMouseDown={(event) => { event.preventDefault(); event.stopPropagation(); }} onClick={(event) => event.stopPropagation()} />}
     {memoDialogOpen && <Dialog isOpen aria-label="할일 메모" onOpenChange={(open) => { if (!open) setMemoDialogOpen(false); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(92dvh, 900px)" padding={4}>
       <section className="editor-dialog-content todo-memo-dialog-content">
-        <header className="dialog-heading"><h2>메모</h2><Button label="닫기" variant="secondary" onClick={() => setMemoDialogOpen(false)} /></header>
+        <header className="dialog-heading"><h2>메모</h2></header>
         <strong className="todo-memo-dialog-title">{todo.title}</strong>
         <div className="todo-memo-mode" role="group" aria-label="메모 모드">
           <button type="button" className={memoMode === "preview" ? "is-selected" : ""} aria-pressed={memoMode === "preview"} onClick={() => setMemoMode("preview")}>미리보기</button>

@@ -10,7 +10,7 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { formatDate, monthLabel, nowKst, shiftDate, shiftMonth, timestampKst, todayKst, weekDates } from "./dates";
 import { ComponentGallery } from "./ComponentGallery";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
-import { DailyView, HealthView, MonthlyView, WeeklyView } from "./PlannerViews";
+import { DailyView, HealthView, MonthlyView, TodoSearch, WeeklyView } from "./PlannerViews";
 import { TrashView, type TrashItemType } from "./TrashView";
 import { RAZE_PRESETS, resolveRazePalette, type RazeColorOverrides } from "./razePalettes";
 import { TagChip } from "./TagChip";
@@ -67,6 +67,20 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function fetchTodos(params: URLSearchParams): Promise<Todo[]> {
+  const response = await fetch(`/api/todos?${params}`, { cache: "no-store" });
+  if (response.status === 404 || response.status === 405) {
+    const state = await requestJson<PlannerState>("/api/state");
+    const query = params.get("q")?.toLocaleLowerCase();
+    const start = params.get("start");
+    const end = params.get("end");
+    if (params.has("recent")) return state.todos.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, Number(params.get("recent")));
+    return state.todos.filter((todo) => query ? `${todo.title} ${todo.memo}`.toLocaleLowerCase().includes(query) : Boolean(todo.date && start && end && todo.date <= end && (todo.endDate ?? todo.date) >= start));
+  }
+  if (!response.ok) throw new Error(`할 일을 불러오지 못했습니다. (${response.status})`);
+  return response.json() as Promise<Todo[]>;
+}
+
 export function usePlanner() {
   const [data, setData] = useState<PlannerState | null>(null);
   const [resetEnabled, setResetEnabled] = useState(false);
@@ -74,9 +88,27 @@ export function usePlanner() {
   const [saveStatus, setSaveStatus] = useState("서버에 연결 중");
   const noteTimers = useRef(new Map<string, number>());
   const mutationQueue = useRef<Promise<void>>(Promise.resolve());
+  const prefsVersion = useRef<number | undefined>(undefined);
+  const todoRevision = useRef(0);
+  const loadedMonths = useRef(new Set<string>());
+  const [loadingMonth, setLoadingMonth] = useState(false);
+  const [kakaoReturn] = useState<{ date: string | null; view: View | null } | null>(() => {
+    if (new URLSearchParams(window.location.search).get("kakao") !== "connected") return null;
+    const view = sessionStorage.getItem("planner-view");
+    return {
+      date: sessionStorage.getItem("planner-date"),
+      view: view === "daily" || view === "weekly" || view === "monthly" || view === "health" || view === "components" ? view : null,
+    };
+  });
 
   const queuedRequest = <T,>(path: string, init: RequestInit) => {
-    const result = mutationQueue.current.then(() => requestJson<T>(path, init));
+    if (path.startsWith("/api/todos")) todoRevision.current += 1;
+    const result = mutationQueue.current.then(async () => {
+      const headers = path === "/api/prefs" && prefsVersion.current ? { ...init.headers, "If-Match": `"1-v${prefsVersion.current}"` } : init.headers;
+      const saved = await requestJson<T>(path, { ...init, headers });
+      if (path === "/api/prefs") prefsVersion.current = (saved as PlannerState["prefs"]).version;
+      return saved;
+    });
     mutationQueue.current = result.then(() => undefined, () => undefined);
     return result;
   };
@@ -110,12 +142,17 @@ export function usePlanner() {
     return id && version ? { "If-Match": `"${id}-v${version}"` } : {};
   };
 
-  const reload = async () => {
+  const reload = async (preserveView = false, restoreKakaoView = false) => {
     try {
-      const next = await requestJson<PlannerState>("/api/state");
       const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
       const restoredDate = navigation?.type === "reload" ? sessionStorage.getItem("planner-date") : null;
-      setData((previous) => ({ ...next, prefs: { ...next.prefs, date: previous?.prefs.date ?? restoredDate ?? todayKst() } }));
+      const targetDate = data?.prefs.date ?? kakaoReturn?.date ?? restoredDate ?? todayKst();
+      const start = shiftDate(`${targetDate.slice(0, 7)}-01`, -7);
+      const end = shiftDate(`${shiftMonth(targetDate.slice(0, 7) + "-01", 1)}`, 6);
+      const next = await requestJson<PlannerState>(`/api/state?start=${start}&end=${end}`);
+      prefsVersion.current = next.prefs.version;
+      loadedMonths.current = new Set([targetDate.slice(0, 7)]);
+      setData((previous) => ({ ...next, todos: previous ? [...previous.todos.filter((todo) => !todo.date || todo.date > end || (todo.endDate ?? todo.date) < start), ...next.todos] : next.todos, prefs: { ...next.prefs, date: previous?.prefs.date ?? kakaoReturn?.date ?? restoredDate ?? todayKst(), view: previous?.prefs.view ?? (preserveView ? kakaoReturn?.view ?? next.prefs.view : (restoreKakaoView ? kakaoReturn?.view : null) ?? next.prefs.view) } }));
       setError("");
       setSaveStatus("저장됨");
     } catch (reason) {
@@ -125,7 +162,7 @@ export function usePlanner() {
   };
 
   useEffect(() => {
-    void reload();
+    void reload(false, true);
     void requestJson<{ resetEnabled?: boolean }>("/api/health")
       .then((health) => setResetEnabled(health.resetEnabled === true))
       .catch(() => setResetEnabled(false));
@@ -133,8 +170,49 @@ export function usePlanner() {
   }, []);
 
   useEffect(() => {
-    if (data) sessionStorage.setItem("planner-date", data.prefs.date);
-  }, [data?.prefs.date]);
+    if (!data) return;
+    const current = data.prefs.date.slice(0, 7);
+    let cancelled = false;
+    const load = async (month: string) => {
+      if (loadedMonths.current.has(month)) return;
+      const first = `${month}-01`;
+      const start = shiftDate(first, -7);
+      const end = shiftDate(shiftMonth(first, 1), 6);
+      const revision = todoRevision.current;
+      const rows = await fetchTodos(new URLSearchParams({ start, end }));
+      if (cancelled) return;
+      if (revision !== todoRevision.current) { await mutationQueue.current; return load(month); }
+      setData((previous) => previous ? { ...previous, todos: [...previous.todos.filter((todo) => !rows.some((row) => row.id === todo.id)), ...rows] } : previous);
+      loadedMonths.current.add(month);
+    };
+    const run = async () => {
+      try {
+        if (!loadedMonths.current.has(current)) setLoadingMonth(true);
+        await load(current);
+        if (cancelled) return;
+        setLoadingMonth(false);
+        await Promise.all([load(shiftMonth(`${current}-01`, -1).slice(0, 7)), load(shiftMonth(`${current}-01`, 1).slice(0, 7)), load(todayKst().slice(0, 7))]);
+      } catch (reason) {
+        if (!cancelled) { setLoadingMonth(false); setError(reason instanceof Error ? reason.message : "할 일을 불러오지 못했습니다."); }
+      }
+    };
+    void run();
+    return () => { cancelled = true; };
+  }, [data?.prefs.date.slice(0, 7)]);
+
+  const searchTodos = async (query: string) => {
+    const revision = todoRevision.current;
+    const rows = await fetchTodos(new URLSearchParams(query ? { q: query } : { recent: "10" }));
+    if (revision === todoRevision.current) setData((previous) => previous ? { ...previous, todos: [...previous.todos.filter((todo) => !rows.some((row) => row.id === todo.id)), ...rows] } : previous);
+    return rows;
+  };
+
+  useEffect(() => {
+    if (data) {
+      sessionStorage.setItem("planner-date", data.prefs.date);
+      sessionStorage.setItem("planner-view", data.prefs.view);
+    }
+  }, [data?.prefs.date, data?.prefs.view]);
 
   useEffect(() => {
     if (!data) return;
@@ -190,9 +268,10 @@ export function usePlanner() {
   };
 
   const updatePrefs = (values: Partial<PlannerState["prefs"]>) => {
+    if (values.date && !loadedMonths.current.has(values.date.slice(0, 7))) setLoadingMonth(true);
     setData((previous) => previous ? { ...previous, prefs: { ...previous.prefs, ...values } } : previous);
     void runRequest<PlannerState["prefs"]>("/api/prefs", "PUT", values, (saved) => {
-      setData((previous) => previous ? { ...previous, prefs: { ...saved, date: previous.prefs.date } } : previous);
+      setData((previous) => previous ? { ...previous, prefs: { ...previous.prefs, version: saved.version } } : previous);
     });
   };
 
@@ -431,6 +510,7 @@ export function usePlanner() {
 
   return {
     data,
+    loadingMonth,
     resetEnabled,
     error,
     saveStatus,
@@ -458,6 +538,7 @@ export function usePlanner() {
     patchInBody: (id: string, fields: Partial<InBody>) => saveHealthRecord<InBody>("inbody", id, "PATCH", fields),
     deleteInBody: (id: string) => removeHealthRecord("inbody", id),
     restoreTrashItem,
+    searchTodos,
     uploadHealthPhoto,
     reset,
   };
@@ -469,6 +550,7 @@ function Header({
   onPrefs,
   onReset,
   onOpenSettings,
+  onOpenSearch,
   onCloseTrash,
   settingsOpen,
   trashOpen,
@@ -478,6 +560,7 @@ function Header({
   onPrefs: (values: Partial<PlannerState["prefs"]>) => void;
   onReset: () => void;
   onOpenSettings: () => void;
+  onOpenSearch: () => void;
   onCloseTrash: () => void;
   settingsOpen: boolean;
   trashOpen: boolean;
@@ -495,7 +578,7 @@ function Header({
     ...(periodWeek[0].slice(0, 4) !== periodWeek[6].slice(0, 4) ? { year: "numeric" as const } : {}),
   }).format(new Date(`${periodWeek[6]}T00:00:00+09:00`)) : "";
   const periodLabel = isMonthly ? monthLabel(date) : periodWeek ? `${formatDate(periodWeek[0])} – ${weekEndLabel}` : formatDate(date, true);
-  const compactPeriodLabel = isMonthly ? monthLabel(date) : periodWeek ? `${periodWeek[0].slice(5).replace("-", "/")}–${periodWeek[6].slice(5).replace("-", "/")}` : formatDate(date, true).replace(`${date.slice(0, 4)}년 `, "");
+  const compactPeriodLabel = isMonthly ? monthLabel(date) : periodWeek ? `${periodWeek[0].slice(0, 4)}년 ${periodWeek[0].slice(5).replace("-", "/")}–${periodWeek[0].slice(0, 4) !== periodWeek[6].slice(0, 4) ? `${periodWeek[6].slice(0, 4)}년 ` : ""}${periodWeek[6].slice(5).replace("-", "/")}` : formatDate(date, true);
   const jumpLabel = isMonthly ? "이번 달" : isWeekView ? "이번 주" : "오늘";
   const previousLabel = isMonthly ? "이전 달" : isWeekView ? "이전 주" : "이전 날짜";
   const nextLabel = isMonthly ? "다음 달" : isWeekView ? "다음 주" : "다음 날짜";
@@ -504,7 +587,6 @@ function Header({
   const completed = todayTodos.filter((todo) => todo.done).length;
   const completion = total ? Math.round((completed / total) * 100) : 0;
   const remaining = todayTodos.filter((todo) => !todo.done).length;
-  const hidePetals = data.prefs.theme === "raze";
   const prevNext = (direction: -1 | 1) => {
     if (isMonthly) onPrefs({ date: shiftMonth(date, direction) });
     else onPrefs({ date: shiftDate(date, direction * (isWeekView ? 7 : 1)) });
@@ -520,7 +602,7 @@ function Header({
               <label className="date-label-picker"><span className="date-label date-label-full">{periodLabel}</span><span className="date-label date-label-compact">{compactPeriodLabel}</span><input type="date" aria-label="날짜 선택" value={date} onClick={(event) => event.currentTarget.showPicker?.()} onChange={(event) => onPrefs({ date: event.currentTarget.value })} /></label>
               <Button label="›" aria-label={nextLabel} variant="secondary" size="sm" onClick={() => prevNext(1)} />
             </span>
-            <Button className="date-navigation-jump" label={jumpLabel} size="sm" onClick={() => onPrefs({ date: today })} />
+            <Button className="date-navigation-jump" label={jumpLabel} size="sm" variant="secondary" onClick={() => onPrefs({ date: today })} />
           </nav>
         </div>
         <div className="desktop-view-tabs">
@@ -551,25 +633,6 @@ function Header({
           <p className="stat-pill"><small>완료율</small><strong>{completion}%</strong></p>
           <p className="stat-pill"><small>남은 할일</small><strong>{remaining}건</strong></p>
         </section>
-        <Button
-          label={data.prefs.theme === "laze" ? "🌸 Laze" : "⚡ Raze"}
-          className="theme-toggle"
-          variant="secondary"
-          onClick={() => onPrefs({ theme: data.prefs.theme === "laze" ? "raze" : "laze" })}
-        />
-        <Button label="설정" className="header-settings-button" size="sm" variant="secondary" onClick={onOpenSettings} />
-        <section
-          className={hidePetals ? "petal-toggle-slot is-hidden" : "petal-toggle-slot"}
-          aria-hidden={hidePetals}
-        >
-          <Switch
-            label="꽃잎"
-            value={data.prefs.petals !== false}
-            onChange={(petals) => onPrefs({ petals })}
-            isDisabled={hidePetals}
-            size="sm"
-          />
-        </section>
         {resetEnabled && <Button
           label="샘플 초기화"
           className="header-reset-button"
@@ -578,6 +641,8 @@ function Header({
             if (window.confirm("샘플 데이터로 돌아갈까요? 직접 수정한 내용은 사라집니다.")) onReset();
           }}
         />}
+        <Button label="검색" className="header-search-button" size="sm" variant="secondary" onClick={onOpenSearch} />
+        <Button label="설정" className="header-settings-button" size="sm" variant="secondary" onClick={onOpenSettings} />
       </section>
     </header>
   );
@@ -748,7 +813,7 @@ function SettingsDialog({
   return (
     <Dialog isOpen aria-label="설정" onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4} style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <section className="settings-dialog-content">
-        <header className="dialog-heading"><h2>설정</h2><section className="settings-header-actions"><Button label="휴지통" variant="secondary" onClick={onOpenTrash} /><Button label="닫기" variant="secondary" onClick={onClose} /></section></header>
+        <header className="dialog-heading"><h2>설정</h2><section className="settings-header-actions"><Button label="휴지통" variant="secondary" onClick={onOpenTrash} /></section></header>
         <nav className="settings-tabs" role="tablist" aria-label="설정 항목">
           {([ ["theme", "테마"], ["tags", "태그"], ["routines", "루틴"], ["other", "기타"] ] as const).map(([tab, label]) => (
             <button key={tab} type="button" role="tab" id={"settings-tab-" + tab} aria-controls={"settings-panel-" + tab} aria-selected={activeTab === tab} className={activeTab === tab ? "is-selected" : ""} onClick={() => setActiveTab(tab)}>{label}</button>
@@ -896,7 +961,24 @@ function Petals() {
 export default function App() {
   const planner = usePlanner();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [kakaoResult, setKakaoResult] = useState<{ ok: boolean; message: string } | null>(null);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("kakao") !== "connected") return;
+    const id = sessionStorage.getItem("kakao-pending-todo");
+    sessionStorage.removeItem("kakao-pending-todo");
+    url.searchParams.delete("kakao");
+    window.history.replaceState(null, "", url);
+    if (!id) return;
+    void requestJson<{ updated: boolean }>(`/api/kakao/todos/${encodeURIComponent(id)}`, { method: "POST" })
+      .then((result) => {
+        setKakaoResult({ ok: true, message: result.updated ? "카카오 일정에 변경사항을 반영했습니다." : "카카오 캘린더에 일정을 등록했습니다." });
+        void planner.reload(true);
+      })
+      .catch((error: unknown) => setKakaoResult({ ok: false, message: error instanceof Error ? error.message : "카카오 일정 전송에 실패했습니다." }));
+  }, []);
   const data = planner.data;
   const themeMode = data?.prefs.theme === "raze" ? "dark" : "light";
 
@@ -921,13 +1003,15 @@ export default function App() {
   return (
     <Theme theme={neutralTheme} mode={themeMode}>
       <>
-        <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} onCloseTrash={() => setTrashOpen(false)} settingsOpen={settingsOpen} trashOpen={trashOpen} />
+        <Header data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} onReset={planner.reset} onOpenSettings={() => setSettingsOpen(true)} onOpenSearch={() => setSearchOpen(true)} onCloseTrash={() => setTrashOpen(false)} settingsOpen={settingsOpen} trashOpen={trashOpen} />
+        {searchOpen && <TodoSearch data={data} actions={planner} onClose={() => setSearchOpen(false)} />}
         {settingsOpen && <SettingsDialog data={data} resetEnabled={planner.resetEnabled} onPrefs={planner.updatePrefs} tagActions={planner} routineActions={planner} onReset={planner.reset} onClose={() => setSettingsOpen(false)} onOpenTrash={() => { setSettingsOpen(false); setTrashOpen(true); }} />}
         {data.prefs.theme === "laze" && data.prefs.petals !== false && <Petals />}
         <main className="app-shell">
           {planner.error && <section className="api-error"><Banner status="error" title="저장하지 못했습니다" description={planner.error} /></section>}
+          {kakaoResult && <section className="api-error"><Banner status={kakaoResult.ok ? "success" : "error"} title={kakaoResult.ok ? "카카오 일정 연동 완료" : "카카오 일정 연동 실패"} description={kakaoResult.message} /></section>}
           <p className="visually-hidden" aria-live="polite">현재 시각 {nowKst()} · {monthLabel(data.prefs.date)}</p>
-          {trashOpen ? <TrashView onRestore={planner.restoreTrashItem} /> : views[data.prefs.view]}
+          {trashOpen ? <TrashView onRestore={planner.restoreTrashItem} /> : planner.loadingMonth ? <Spinner label="할 일 불러오는 중" /> : views[data.prefs.view]}
         </main>
       </>
     </Theme>

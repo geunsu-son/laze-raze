@@ -862,8 +862,23 @@ def list_bot_tokens() -> list[dict[str, Any]]:
 
 
 @app.get("/api/state")
-def get_state() -> dict[str, Any]:
-    return public_state(state_copy())
+def get_state(start: str | None = None, end: str | None = None) -> dict[str, Any]:
+    if start is None and end is None:
+        return public_state(state_copy())
+    if not start or not end or require_date(start) > require_date(end):
+        raise HTTPException(status_code=422, detail="올바른 조회 기간이 필요합니다.")
+    with database.SessionLocal() as session:
+        return public_state(state_store.load_state(session, date.fromisoformat(start), date.fromisoformat(end)))
+
+
+@app.get("/api/todos")
+def get_todos(start: str | None = None, end: str | None = None, q: str | None = None, recent: int | None = Query(default=None, ge=1, le=100)) -> list[dict[str, Any]]:
+    if q is None and recent is None and (not start or not end or require_date(start) > require_date(end)):
+        raise HTTPException(status_code=422, detail="올바른 조회 기간이 필요합니다.")
+    if q is not None and not q.strip():
+        return []
+    with database.SessionLocal() as session:
+        return state_store.load_todos(session, date.fromisoformat(require_date(start)) if start else None, date.fromisoformat(require_date(end)) if end else None, q.strip() if q is not None else None, recent)
 
 
 @app.get("/api/trash")

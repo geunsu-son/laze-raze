@@ -9,7 +9,7 @@ from datetime import date as DateValue, datetime, time as TimeValue, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from backend import database as db
@@ -174,7 +174,38 @@ def _external_id(row: dict[str, Any]) -> str | None:
     return value
 
 
-def load_state(session: Session) -> dict[str, Any]:
+def load_todos(session: Session, start: DateValue | None = None, end: DateValue | None = None, query: str | None = None, recent: int | None = None) -> list[dict[str, Any]]:
+    statement = select(db.Todo).where(db.Todo.deleted_at.is_(None))
+    if start and end:
+        end_date = func.coalesce(db.Todo.source_metadata["endDate"].as_string(), func.strftime("%Y-%m-%d", db.Todo.date))
+        statement = statement.where(db.Todo.date <= end, end_date >= start.isoformat())
+    if query is not None:
+        statement = statement.where(or_(func.lower(db.Todo.title).contains(query.lower(), autoescape=True), func.lower(db.Todo.memo).contains(query.lower(), autoescape=True)))
+    statement = statement.order_by(db.Todo.updated_at.desc(), db.Todo.id).limit(recent) if recent else statement.order_by(db.Todo.position, db.Todo.id)
+    todo_records = list(session.scalars(statement))
+    todo_ids = [row.id for row in todo_records]
+    links = list(session.scalars(select(db.TodoTag).where(db.TodoTag.todo_id.in_(todo_ids)).order_by(db.TodoTag.todo_id, db.TodoTag.position)))
+    tags_by_todo: dict[str, list[str]] = {}
+    for link in links:
+        tags_by_todo.setdefault(link.todo_id, []).append(link.tag_id)
+    todos = []
+    for row in todo_records:
+        item = {
+            "id": row.id, "title": row.title, "date": from_date(row.date), "startTime": from_time(row.start_time),
+            "durationMin": row.duration_min, "done": row.done, "completedAt": from_epoch_ms(row.completed_at),
+            "important": row.important, "memo": row.memo, "tagIds": tags_by_todo.get(row.id, []),
+            "primaryTagId": row.primary_tag_id, "createdAt": from_epoch_ms(row.created_at),
+            "updatedAt": from_epoch_ms(row.updated_at), "version": row.version,
+            **({"source": row.source} if row.source != "ui" else {}),
+            **({"externalId": row.external_id} if row.external_id else {}), **(row.source_metadata or {}),
+        }
+        if row.completed_at is None:
+            item.pop("completedAt")
+        todos.append(item)
+    return todos
+
+
+def load_state(session: Session, todo_start: DateValue | None = None, todo_end: DateValue | None = None) -> dict[str, Any]:
     tags = list(session.scalars(select(db.Tag).order_by(db.Tag.order_index, db.Tag.id)))
     tag_rows = {
         row.id: {
@@ -194,35 +225,7 @@ def load_state(session: Session) -> dict[str, Any]:
         for row in tags
     }
 
-    todo_records = list(session.scalars(select(db.Todo).where(db.Todo.deleted_at.is_(None)).order_by(db.Todo.position, db.Todo.id)))
-    links = list(session.scalars(select(db.TodoTag).order_by(db.TodoTag.todo_id, db.TodoTag.position)))
-    tags_by_todo: dict[str, list[str]] = {}
-    for link in links:
-        tags_by_todo.setdefault(link.todo_id, []).append(link.tag_id)
-    todos = []
-    for row in todo_records:
-        item = {
-            "id": row.id,
-            "title": row.title,
-            "date": from_date(row.date),
-            "startTime": from_time(row.start_time),
-            "durationMin": row.duration_min,
-            "done": row.done,
-            "completedAt": from_epoch_ms(row.completed_at),
-            "important": row.important,
-            "memo": row.memo,
-            "tagIds": tags_by_todo.get(row.id, []),
-            "primaryTagId": row.primary_tag_id,
-            "createdAt": from_epoch_ms(row.created_at),
-            "updatedAt": from_epoch_ms(row.updated_at),
-            "version": row.version,
-            **({"source": row.source} if row.source != "ui" else {}),
-            **({"externalId": row.external_id} if row.external_id else {}),
-            **(row.source_metadata or {}),
-        }
-        if row.completed_at is None:
-            item.pop("completedAt")
-        todos.append(item)
+    todos = load_todos(session, todo_start, todo_end)
 
     routines = list(session.scalars(select(db.Routine).order_by(db.Routine.created_at, db.Routine.id)))
     logs = list(session.scalars(select(db.RoutineLog).order_by(db.RoutineLog.date, db.RoutineLog.routine_id)))
