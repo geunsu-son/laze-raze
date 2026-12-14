@@ -182,8 +182,8 @@ export function TodoSearch({ data, actions, onClose }: { data: PlannerState; act
   if (viewingId && selected) return <TodoDetail todo={selected} tags={data.tags} actions={actions} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(selected.id)} onToggleDone={(done) => actions.patchTodo(selected.id, { done })} />;
   if (editingId && selected) return <TodoEditor todo={selected} tags={data.tags} onSave={(changes) => actions.patchTodo(selected.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(selected.id)} onSynced={() => actions.reload(true)} />;
   if (healthEditor) return <HealthRecordEditor date={healthEditor.record.date} initialKind={healthEditor.kind} record={healthEditor.record} duplicate={healthEditor.duplicate} actions={actions} onClose={() => setHealthEditor(null)} />;
-  if (meal) return <HealthDetail kind="meal" record={meal} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "meal", record: meal, duplicate }); setHealthPreview(null); }} />;
-  if (workout) return <HealthDetail kind="workout" record={workout} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "workout", record: workout, duplicate }); setHealthPreview(null); }} />;
+  if (meal) return <HealthDetail kind="meal" record={meal} actions={actions} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "meal", record: meal, duplicate }); setHealthPreview(null); }} />;
+  if (workout) return <HealthDetail kind="workout" record={workout} actions={actions} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "workout", record: workout, duplicate }); setHealthPreview(null); }} />;
   return <Dialog isOpen aria-label="검색" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
     <section className="editor-dialog-content">
       <form className="search-form" onSubmit={search}><TextInput label="검색어" isLabelHidden type="search" value={query} onChange={setQuery} placeholder="할일, 식단, 운동 검색" hasAutoFocus hasClear /><Button label="검색" type="submit" variant="primary" isLoading={searching} /></form>
@@ -751,10 +751,10 @@ function HealthIconButton({ label, kind, onClick }: { label: string; kind: "edit
   </button>;
 }
 
-function HealthDetail({ kind, record, onClose, onEdit }: { kind: "meal"; record: Meal; onClose: () => void; onEdit: (duplicate?: boolean) => void } | { kind: "workout"; record: Workout; onClose: () => void; onEdit: (duplicate?: boolean) => void }) {
+function HealthDetail({ kind, record, actions, onClose, onEdit }: ({ kind: "meal"; record: Meal } | { kind: "workout"; record: Workout }) & { actions: Actions; onClose: () => void; onEdit: (duplicate?: boolean) => void }) {
   if (kind === "meal") return <Dialog isOpen aria-label="식사 상세" onOpenChange={(open) => { if (!open) onClose(); }} width="min(34rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
     <section className="editor-dialog-content health-meal-detail">
-      <header className="dialog-heading health-detail-heading"><h2>식사 상세</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => onEdit(true)} /><Button label="수정" variant="secondary" onClick={() => onEdit()} /></section></header>
+      <header className="dialog-heading health-detail-heading"><h2>식사 상세</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => onEdit(true)} /><Button label="수정" variant="secondary" onClick={() => onEdit()} /><Button label="삭제" variant="secondary" onClick={async () => { if (await actions.deleteMeal(record.id)) onClose(); }} /></section></header>
       <p>{[formatDate(record.date), record.time, record.mealType].filter(Boolean).join(" · ")}</p>
       <ul>{record.items.map((item) => <li key={item.id}><span>{item.kind === "adjustment" ? "기타 kcal · 합계 보정" : item.name || "메뉴 미입력"}</span><span>{item.kcal == null ? "열량 미확인" : `${item.kcal.toLocaleString("ko-KR")} kcal`}</span></li>)}</ul>
       <strong>합계 {record.kcal == null ? "—" : `${record.kcal.toLocaleString("ko-KR")} kcal`}</strong>
@@ -764,7 +764,7 @@ function HealthDetail({ kind, record, onClose, onEdit }: { kind: "meal"; record:
   </Dialog>;
   return <Dialog isOpen aria-label="운동 내용 미리보기" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
     <section className="editor-dialog-content todo-memo-dialog-content">
-      <header className="dialog-heading health-detail-heading"><h2>{record.title}</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => onEdit(true)} /><Button label="수정" variant="secondary" onClick={() => onEdit()} /></section></header>
+      <header className="dialog-heading health-detail-heading"><h2>{record.title}</h2><section className="health-detail-actions"><Button label="복제" variant="secondary" onClick={() => onEdit(true)} /><Button label="수정" variant="secondary" onClick={() => onEdit()} /><Button label="삭제" variant="secondary" onClick={async () => { if (await actions.deleteWorkout(record.id)) onClose(); }} /></section></header>
       <p>{[formatDate(record.date), record.time, record.workoutKind, record.status].filter(Boolean).join(" · ")}</p>
       {record.content ? <p className="health-workout-preview-content">{record.content}</p> : <p className="empty-copy">운동 내용이 없습니다.</p>}
       {record.comment && <p className="health-workout-preview-content">{record.comment}</p>}
@@ -826,8 +826,8 @@ function HealthSection({ data, actions, date }: { data: PlannerState; actions: A
         <footer className="dialog-actions"><Button label="취소" variant="secondary" onClick={() => setChoosingRecordKind(false)} /></footer>
       </section>
     </Dialog>}
-    {previewMeal && <HealthDetail kind="meal" record={previewMeal} onClose={() => setPreviewMeal(null)} onEdit={(duplicate) => { setEditor({ kind: "meal", record: previewMeal, duplicate }); setPreviewMeal(null); }} />}
-    {previewWorkout && <HealthDetail kind="workout" record={previewWorkout} onClose={() => setPreviewWorkout(null)} onEdit={(duplicate) => { setEditor({ kind: "workout", record: previewWorkout, duplicate }); setPreviewWorkout(null); }} />}
+    {previewMeal && <HealthDetail kind="meal" record={previewMeal} actions={actions} onClose={() => setPreviewMeal(null)} onEdit={(duplicate) => { setEditor({ kind: "meal", record: previewMeal, duplicate }); setPreviewMeal(null); }} />}
+    {previewWorkout && <HealthDetail kind="workout" record={previewWorkout} actions={actions} onClose={() => setPreviewWorkout(null)} onEdit={(duplicate) => { setEditor({ kind: "workout", record: previewWorkout, duplicate }); setPreviewWorkout(null); }} />}
     {editor && <HealthRecordEditor date={date} initialKind={editor.kind} record={editor.record} duplicate={editor.duplicate} actions={actions} onClose={() => setEditor(null)} />}
   </>;
 }
