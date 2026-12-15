@@ -117,8 +117,21 @@ def send_todo(item_id: str, request: Request):
             payload["event_id"] = event_id
         try:
             api = URLRequest("https://kapi.kakao.com/v2/api/calendar/" + path, data=urlencode(payload).encode(), headers={"Authorization": "Bearer " + session["tokens"]["access_token"]})
-            with urlopen(api, timeout=15) as result:
-                result_id = json.load(result)["event_id"]
+            try:
+                with urlopen(api, timeout=15) as result:
+                    result_id = json.load(result)["event_id"]
+            except HTTPError as error:
+                try:
+                    error_body = json.load(error)
+                except (ValueError, UnicodeDecodeError):
+                    raise error
+                if not event_id or error.code != 400 or not isinstance(error_body, dict) or error_body.get("code") != -520 or error_body.get("msg") != "Invalid calendar_id or event_id. Event or calendar is not found":
+                    raise error
+                payload.pop("event_id")
+                api = URLRequest("https://kapi.kakao.com/v2/api/calendar/create/event", data=urlencode(payload).encode(), headers={"Authorization": "Bearer " + session["tokens"]["access_token"]})
+                with urlopen(api, timeout=15) as result:
+                    result_id = json.load(result)["event_id"]
+                event_id = None
         except (HTTPError, URLError, TimeoutError, KeyError, ValueError):
             raise HTTPException(502, "카카오 일정 전송 결과를 확인하지 못했습니다. 캘린더를 확인한 뒤 다시 시도해 주세요.")
         def save_link(data):

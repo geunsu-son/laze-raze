@@ -975,9 +975,20 @@ export default function App() {
     void requestJson<{ updated: boolean }>(`/api/kakao/todos/${encodeURIComponent(id)}`, { method: "POST" })
       .then((result) => {
         setKakaoResult({ ok: true, message: result.updated ? "카카오 일정에 변경사항을 반영했습니다." : "카카오 캘린더에 일정을 등록했습니다." });
-        void planner.reload(true);
+        if (window.opener) {
+          window.opener.postMessage({ type: "kakao-sync-complete", todoId: id, ok: true, message: result.updated ? "카카오 일정에 변경사항을 반영했습니다." : "카카오 캘린더에 일정을 등록했습니다." }, window.location.origin);
+          window.opener = null;
+          window.location.replace("https://calendar.kakao.com/");
+        } else void planner.reload(true);
       })
-      .catch((error: unknown) => setKakaoResult({ ok: false, message: error instanceof Error ? error.message : "카카오 일정 전송에 실패했습니다." }));
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : "카카오 일정 전송에 실패했습니다.";
+        setKakaoResult({ ok: false, message });
+        if (window.opener) {
+          window.opener.postMessage({ type: "kakao-sync-complete", todoId: id, ok: false, message }, window.location.origin);
+          window.close();
+        }
+      });
   }, []);
   const data = planner.data;
   const themeMode = data?.prefs.theme === "raze" ? "dark" : "light";

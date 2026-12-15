@@ -128,13 +128,56 @@ function TodoTagPicker({ tags, tagIds, primaryTagId, onChange }: { tags: Tag[]; 
 
 function TodoDetail({ todo, tags, actions, onClose, onEdit, onDelete, onToggleDone }: { todo: Todo; tags: Tag[]; actions: Actions; onClose: () => void; onEdit: () => void; onDelete: () => boolean | void; onToggleDone: (done: boolean) => void }) {
   const [duplicating, setDuplicating] = useState(false);
+  const [kakaoStatus, setKakaoStatus] = useState("");
+  const [kakaoBusy, setKakaoBusy] = useState(false);
   const linked = Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0;
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.data?.type !== "kakao-sync-complete" || event.data.todoId !== todo.id) return;
+      setKakaoStatus(event.data.message);
+      if (event.data.ok) void actions.reload(true);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [todo.id, actions]);
   if (duplicating) return <TodoComposer date={todo.date ?? ""} actions={actions} tags={tags} initialTodo={todo} onClose={onClose} />;
   return <Dialog isOpen aria-label="일정 상세" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
     <section className="editor-dialog-content todo-memo-dialog-content">
       <header className="dialog-heading health-detail-heading todo-detail-heading"><section className="todo-detail-title"><h2>{todo.important && <TodoImportantIcon />}<span className="todo-detail-title-text">{todo.title}</span>{linked && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</h2><p className="todo-detail-schedule">{[todo.date ? formatDate(todo.date) + (todo.endDate && todo.endDate !== todo.date ? ` ~ ${formatDate(todo.endDate)}` : "") : "날짜 없음", todo.startTime ? timeRange(todo) : "시간 미지정"].join(" · ")}</p></section><section className="health-detail-actions todo-detail-actions"><CheckboxInput label="완료" isLabelHidden value={todo.done} onChange={onToggleDone} /><Button label="복제" size="sm" variant="secondary" onClick={() => setDuplicating(true)} /><Button label="수정" size="sm" variant="secondary" onClick={onEdit} /><Button label="삭제" size="sm" variant="secondary" onClick={() => { if (onDelete() !== false) onClose(); }} /></section></header>
       {todo.tagIds.length > 0 && <section className="todo-detail-tags">{todo.tagIds.map((id) => { const tag = tags.find((item) => item.id === id); return tag ? <TagChip key={id} tag={tag} /> : null; })}</section>}
       {todo.memo.trim() && <MarkdownPreview value={todo.memo} />}
+        <section>
+          <div className="kakao-connect-row">
+          <button type="button" className="kakao-sync-button" disabled={kakaoBusy} onClick={async () => {
+            sessionStorage.setItem("kakao-pending-todo", todo.id);
+            const calendarTab = window.open("", "_blank");
+            sessionStorage.removeItem("kakao-pending-todo");
+            if (!calendarTab) {
+              setKakaoStatus("새 탭을 열 수 없습니다. 팝업 차단을 해제한 뒤 다시 시도해 주세요.");
+              return;
+            }
+            setKakaoBusy(true);
+            try {
+              const response = await fetch(`/api/kakao/todos/${encodeURIComponent(todo.id)}`, { method: "POST" });
+              if (response.status === 401) {
+                calendarTab.location.assign("/api/kakao/connect");
+                setKakaoStatus("새 탭에서 카카오 로그인을 완료해 주세요.");
+                return;
+              }
+              const result = await response.json() as { detail?: string; updated?: boolean };
+              if (!response.ok) throw new Error(result.detail || "카카오 일정 전송에 실패했습니다.");
+              calendarTab.opener = null;
+              calendarTab.location.replace("https://calendar.kakao.com/");
+              void actions.reload(true);
+              setKakaoStatus(result.updated ? "카카오 일정에 변경사항을 반영했습니다." : "카카오 캘린더에 일정을 등록했습니다.");
+            } catch (error) {
+              calendarTab.close();
+              setKakaoStatus(error instanceof Error ? error.message : "카카오 일정 전송에 실패했습니다.");
+            } finally { setKakaoBusy(false); }
+          }}>카카오 캘린더 연동</button>
+          </div>
+          {kakaoStatus && <p role="status">{kakaoStatus}</p>}
+        </section>
     </section>
   </Dialog>;
 }
@@ -180,7 +223,7 @@ export function TodoSearch({ data, actions, onClose }: { data: PlannerState; act
   const workout = healthPreview?.kind === "workout" ? data.workouts.find((item) => item.id === healthPreview.id) : undefined;
 
   if (viewingId && selected) return <TodoDetail todo={selected} tags={data.tags} actions={actions} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(selected.id)} onToggleDone={(done) => actions.patchTodo(selected.id, { done })} />;
-  if (editingId && selected) return <TodoEditor todo={selected} tags={data.tags} onSave={(changes) => actions.patchTodo(selected.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(selected.id)} onSynced={() => actions.reload(true)} />;
+  if (editingId && selected) return <TodoEditor todo={selected} tags={data.tags} onSave={(changes) => actions.patchTodo(selected.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(selected.id)} />;
   if (healthEditor) return <HealthRecordEditor date={healthEditor.record.date} initialKind={healthEditor.kind} record={healthEditor.record} duplicate={healthEditor.duplicate} actions={actions} onClose={() => setHealthEditor(null)} />;
   if (meal) return <HealthDetail kind="meal" record={meal} actions={actions} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "meal", record: meal, duplicate }); setHealthPreview(null); }} />;
   if (workout) return <HealthDetail kind="workout" record={workout} actions={actions} onClose={() => setHealthPreview(null)} onEdit={(duplicate) => { setHealthEditor({ kind: "workout", record: workout, duplicate }); setHealthPreview(null); }} />;
@@ -202,7 +245,7 @@ function TodoImportantToggle({ value, onChange }: { value: boolean; onChange: (v
   </button>;
 }
 
-function TodoEditor({ todo, tags, onSave, onClose, onDelete, onSynced }: { todo: Todo; tags: Tag[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void; onDelete?: () => boolean | void; onSynced: () => Promise<void> }) {
+function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tags: Tag[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void; onDelete?: () => boolean | void }) {
   const [title, setTitle] = useState(todo.title);
   const [tagIds, setTagIds] = useState(todo.tagIds);
   const [primaryTagId, setPrimaryTagId] = useState(todo.primaryTagId);
@@ -217,9 +260,6 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete, onSynced }: { todo:
   const [dateError, setDateError] = useState("");
   const [memo, setMemo] = useState(todo.memo);
   const [memoMode, setMemoMode] = useState<"edit" | "preview">("edit");
-  const [kakaoStatus, setKakaoStatus] = useState("");
-  const [kakaoBusy, setKakaoBusy] = useState(false);
-
   const save = (releaseTime = false) => {
     if (!releaseTime && ((endDate && (!date || endDate < date)) || Boolean(startTime) !== Boolean(endTime) || (startTime && (!date || ((endDate || date) === date && endTime <= startTime))))) {
       setDateError("종료일은 시작일 이후여야 하며, 시간은 시작과 종료를 모두 올바르게 입력해 주세요.");
@@ -253,30 +293,6 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete, onSynced }: { todo:
           <button type="button" className={memoMode === "preview" ? "is-selected" : ""} aria-pressed={memoMode === "preview"} onClick={() => setMemoMode("preview")}>미리보기</button>
         </div></header>
           {memoMode === "edit" ? <TextArea label="메모" isLabelHidden value={memo} onChange={setMemo} rows={4} /> : <MarkdownPreview value={memo} />}
-        </section>
-        <section>
-          <div className="kakao-connect-row">
-          {Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0 && <span className="kakao-linked-badge">연동 기록</span>}
-          <Button label="카카오 캘린더 연동" type="button" variant="secondary" size="sm" isLoading={kakaoBusy} isDisabled={kakaoBusy} onClick={async () => {
-            if (title !== todo.title || date !== (todo.date ?? "") || startTime !== (todo.startTime ?? "") || endDate !== initialEndDate || endTime !== initialEndTime || memo !== todo.memo) {
-              setKakaoStatus("변경사항을 먼저 저장한 뒤 다시 연동해 주세요.");
-              return;
-            }
-            setKakaoBusy(true);
-            try {
-              const response = await fetch(`/api/kakao/todos/${encodeURIComponent(todo.id)}`, { method: "POST" });
-              if (response.status === 401) { sessionStorage.setItem("kakao-pending-todo", todo.id); window.location.assign("/api/kakao/connect"); return; }
-              const result = await response.json() as { detail?: string; updated?: boolean };
-              if (!response.ok) throw new Error(result.detail || "카카오 일정 전송에 실패했습니다.");
-              await onSynced();
-              setKakaoStatus(result.updated ? "카카오 일정에 변경사항을 반영했습니다." : "카카오 캘린더에 일정을 등록했습니다.");
-            } catch (error) {
-              setKakaoStatus(error instanceof Error ? error.message : "카카오 일정 전송에 실패했습니다.");
-            } finally { setKakaoBusy(false); }
-          }} />
-          {Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0 && <a href="https://calendar.kakao.com/" target="_blank" rel="noreferrer">톡캘린더 열기 ↗</a>}
-          </div>
-          {kakaoStatus && <p role="status">{kakaoStatus}</p>}
         </section>
         <footer className="dialog-actions">{onDelete && <Button label="삭제" type="button" variant="secondary" className="dialog-delete-action" onClick={() => { if (onDelete() !== false) onClose(); }} />}{todo.startTime && <Button label="시간 해제" type="button" variant="secondary" onClick={() => save(true)} />}<Button label="취소" type="button" variant="secondary" onClick={onClose} /><Button label="저장" type="submit" variant="primary" /></footer>
       </form>
@@ -349,7 +365,7 @@ function TodoCard({ todo, actions, tags, allowDrag = false, showDate = false, sh
   return <>
     <TimedTodoRow todo={todo} primaryTag={primaryTagFor(todo, tags)} density={density} variant={variant} showTime={showTime} showDate={showDate} className={(canDrag ? "is-list-draggable " : "") + className} draggable={canDrag} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onView={() => setViewing(true)} onDelete={() => actions.deleteTodo(todo.id)} onDragStart={onDragStart} onDragEnd={onDragEnd} />
     {viewing && <TodoDetail todo={todo} tags={tags} actions={actions} onClose={() => setViewing(false)} onEdit={() => { setViewing(false); setEditing(true); }} onDelete={() => actions.deleteTodo(todo.id)} onToggleDone={(done) => actions.patchTodo(todo.id, { done })} />}
-    {editing && <TodoEditor todo={todo} tags={tags} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} onSynced={() => actions.reload(true)} />}
+    {editing && <TodoEditor todo={todo} tags={tags} onSave={(changes) => actions.patchTodo(todo.id, changes)} onClose={() => setEditing(false)} />}
   </>;
 }
 
@@ -637,7 +653,7 @@ function Timeline({ data, actions, date, dragDraft, setDragDraft }: { data: Plan
       {current && <p className="current-time-line" style={{ top: currentTop + "px" }} aria-hidden="true"><span className="current-time-badge">{current}</span><span className="current-time-rule" /></p>}
     </section>
     {viewingId && data.todos.find((todo) => todo.id === viewingId) && <TodoDetail todo={data.todos.find((todo) => todo.id === viewingId)!} tags={tags} actions={actions} onClose={() => setViewingId(null)} onEdit={() => { setEditingId(viewingId); setViewingId(null); }} onDelete={() => actions.deleteTodo(viewingId)} onToggleDone={(done) => actions.patchTodo(viewingId, { done })} />}
-    {editing && <TodoEditor todo={editing} tags={tags} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(editing.id)} onSynced={() => actions.reload(true)} />}
+    {editing && <TodoEditor todo={editing} tags={tags} onSave={(changes) => actions.patchTodo(editing.id, changes)} onClose={() => setEditingId(null)} onDelete={() => actions.deleteTodo(editing.id)} />}
     {offHours.length > 0 && <section className="off-hours"><h3>시간표 바깥 할일</h3><section className="todo-list">{offHours.map((todo) => <TimedTodoRow key={todo.id} todo={todo} primaryTag={primaryTagFor(todo, tags)} variant="list" showTime onToggleDone={(done) => actions.patchTodo(todo.id, { done })} onView={() => setViewingId(todo.id)} onDelete={() => actions.deleteTodo(todo.id)} />)}</section></section>}
     {addingAt && <TodoComposer date={date} startTime={addingAt} durationMin={30} actions={actions} tags={tags} onClose={() => setAddingAt(null)} />}
   </Panel>;
@@ -1086,7 +1102,7 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
     <RoutineGrid data={data} actions={actions} dates={routineDates} title="월간 루틴 달성" />
     <MonthDayDialog data={data} actions={actions} date={selectedDay} onClose={() => setSelectedDay(null)} />
     {selectedTodo && <TodoDetail todo={data.todos.find((todo) => todo.id === selectedTodo.id) ?? selectedTodo} tags={data.tags} actions={actions} onClose={() => setSelectedTodo(null)} onEdit={() => { setEditingTodoId(selectedTodo.id); setSelectedTodo(null); }} onDelete={() => actions.deleteTodo(selectedTodo.id)} onToggleDone={(done) => actions.patchTodo(selectedTodo.id, { done })} />}
-    {editingTodoId && data.todos.find((todo) => todo.id === editingTodoId) && <TodoEditor todo={data.todos.find((todo) => todo.id === editingTodoId)!} tags={data.tags} onSave={(changes) => actions.patchTodo(editingTodoId, changes)} onClose={() => setEditingTodoId(null)} onSynced={() => actions.reload(true)} />}
+    {editingTodoId && data.todos.find((todo) => todo.id === editingTodoId) && <TodoEditor todo={data.todos.find((todo) => todo.id === editingTodoId)!} tags={data.tags} onSave={(changes) => actions.patchTodo(editingTodoId, changes)} onClose={() => setEditingTodoId(null)} />}
   </section>;
 }
 
