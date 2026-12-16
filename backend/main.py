@@ -904,12 +904,47 @@ def get_trash() -> list[dict[str, Any]]:
                 entries.append({
                     "id": row.id,
                     "type": kind,
+                    "version": row.version,
                     "title": title,
                     "summary": summary,
                     "date": row.date.isoformat() if row.date else None,
                     "deletedAt": state_store.from_epoch_ms(row.deleted_at),
                 })
     return sorted(entries, key=lambda item: item["deletedAt"] or "", reverse=True)
+
+
+@app.delete("/api/trash/{item_type}/{item_id}")
+def purge_trash(item_type: str, item_id: str, request: Request) -> dict[str, Any]:
+    models = {"todo": database.Todo, "meal": database.Meal, "workout": database.Workout, "inbody": database.InBody, "diary": database.Diary}
+    model = models.get(item_type)
+    if model is None:
+        raise HTTPException(status_code=404, detail="휴지통 항목을 찾을 수 없습니다.")
+    with database.SessionLocal() as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        row = session.get(model, item_id)
+        if row is None or row.deleted_at is None:
+            raise HTTPException(status_code=404, detail="휴지통 항목을 찾을 수 없습니다.")
+        match = request.headers.get("If-Match")
+        if match is None:
+            raise HTTPException(status_code=428, detail="최신 항목 정보가 필요합니다.")
+        if match != f'"{row.id}-v{row.version}"':
+            raise HTTPException(status_code=412, detail="항목이 변경되었습니다. 새로고침 후 다시 시도하세요.")
+        if item_type in {"meal", "workout", "inbody"}:
+            photo_urls = {photo.get("url") for photo in row.photos if isinstance(photo, dict) and isinstance(photo.get("url"), str)}
+            for health_model in (database.Meal, database.Workout, database.InBody):
+                for other in session.scalars(select(health_model).where(health_model.id != row.id) if health_model is model else select(health_model)):
+                    photo_urls.difference_update(photo.get("url") for photo in other.photos if isinstance(photo, dict) and isinstance(photo.get("url"), str))
+            for url in photo_urls:
+                if re.fullmatch(r"/media/[0-9a-f]{32}\.(?:jpg|png|webp)", url):
+                    path = MEDIA_DIR / url.removeprefix("/media/")
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        raise HTTPException(status_code=500, detail="사진을 삭제하지 못했습니다. 다시 시도하세요.")
+        state_store.add_audit(session, "ui", "web", "purge", item_type, row.id, row.version, None, ["deleted"], getattr(request.state, "request_id", None))
+        session.delete(row)
+        session.commit()
+    return {"ok": True, "id": item_id}
 
 
 @app.post("/api/trash/{item_type}/{item_id}/restore")

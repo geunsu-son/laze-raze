@@ -6,6 +6,7 @@ export type TrashItemType = "todo" | "meal" | "workout" | "inbody" | "diary";
 type TrashEntry = {
   id: string;
   type: TrashItemType;
+  version: number;
   title: string;
   summary: string;
   date: string | null;
@@ -76,6 +77,23 @@ export function TrashView({ onRestore }: { onRestore: (type: TrashItemType, id: 
     setRestoring(null);
   };
 
+  const purge = async (entry: TrashEntry) => {
+    if (!window.confirm(`「${entry.title}」 항목을 완전삭제하시겠습니까?\n삭제하면 복원할 수 없습니다.`)) return;
+    setRestoring(entry.id);
+    try {
+      const response = await fetch(`/api/trash/${entry.type}/${encodeURIComponent(entry.id)}`, {
+        method: "DELETE",
+        headers: { "If-Match": `"${entry.id}-v${entry.version}"` },
+      });
+      if (!response.ok) throw new Error("완전삭제하지 못했습니다. 항목을 다시 확인해 주세요.");
+      await loadTrash();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "완전삭제하지 못했습니다.");
+    } finally {
+      setRestoring(null);
+    }
+  };
+
   return <section className="view-page trash-view">
     <h1>휴지통</h1>
     <section className="trash-panel">
@@ -93,7 +111,10 @@ export function TrashView({ onRestore }: { onRestore: (type: TrashItemType, id: 
               <time dateTime={entry.deletedAt}>{formatDeletedAt(entry.deletedAt)}</time>
             </section>
           </section>
-          <Button label="복원" className="trash-restore-button" variant="secondary" isDisabled={restoring !== null} isLoading={restoring === entry.id} onClick={() => void restore(entry)} />
+          <section className="trash-actions">
+            <Button label="복원" className="trash-restore-button" variant="secondary" isDisabled={restoring !== null} onClick={() => void restore(entry)} />
+            <Button label="완전삭제" variant="secondary" isDisabled={restoring !== null} onClick={() => void purge(entry)} />
+          </section>
         </li>)}
       </ul>}
     </section>

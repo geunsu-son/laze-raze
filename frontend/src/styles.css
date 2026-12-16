@@ -1483,6 +1483,7 @@ html[data-planner-theme="raze"] .dialog-line time { color: var(--planner-accent-
 .trash-item-summary { margin: 0.25rem 0 0; color: var(--color-text-secondary); font-size: 0.84rem; line-height: 1.45; overflow-wrap: anywhere; }
 .trash-item-dates { display: flex; flex-wrap: wrap; gap: 0.35rem 0.8rem; margin-top: 0.45rem; color: var(--color-text-secondary); font-size: 0.72rem; }
 .trash-restore-button { min-width: 4rem; min-height: 2.25rem; }
+.trash-actions { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }
 .trash-empty { padding: 2.5rem 0.5rem; color: var(--color-text-secondary); text-align: center; }
 .trash-error { margin: 0 0 0.65rem; color: var(--color-text-error); font-size: 0.82rem; }
 .trash-item-summary { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

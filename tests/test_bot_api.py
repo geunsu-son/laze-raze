@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from urllib import error as urlerror
 from urllib import parse as urlparse
 from urllib import request as urlrequest
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from pydantic import ValidationError
@@ -842,6 +843,55 @@ class BotApiTests(unittest.TestCase):
         self.assertEqual(day["health"]["meals"], 0)
         self.assertEqual(next(row for row in week["days"] if row["date"] == "2026-12-03")["openTodos"], 0)
         self.assertEqual(next(row for row in week["days"] if row["date"] == "2026-12-03")["kcal"], 0)
+
+    def test_ui_purge_requires_current_trash_item(self) -> None:
+        self._insert_trash_records()
+        models = {"todo": db.Todo, "meal": db.Meal, "workout": db.Workout, "inbody": db.InBody, "diary": db.Diary}
+        with self as client:
+            path = "/api/trash/todo/todo_seed"
+            self.assertEqual(client.request("DELETE", path, headers={"If-Match": '"todo_seed-v1"'}).status_code, 404)
+            with db.SessionLocal.begin() as session:
+                for kind, model in models.items():
+                    item = session.get(model, "todo_seed" if kind == "todo" else kind + "_trash")
+                    item.deleted_at = db.utc_now_ms()
+                    item.version += 1
+            self.assertEqual(client.request("DELETE", path).status_code, 428)
+            self.assertEqual(client.request("DELETE", path, headers={"If-Match": '"todo_seed-v1"'}).status_code, 412)
+            entries = client.get("/api/trash").json()
+            self.assertEqual(len(entries), 5)
+            for entry in entries:
+                url = f"/api/trash/{entry['type']}/{entry['id']}"
+                headers = {"If-Match": f'"{entry["id"]}-v{entry["version"]}"'}
+                self.assertEqual(client.request("DELETE", url, headers=headers).status_code, 200)
+                self.assertEqual(client.post(url + "/restore").status_code, 404)
+            self.assertEqual(client.get("/api/trash").json(), [])
+            with db.SessionLocal() as session:
+                self.assertIsNotNone(session.get(db.Tag, "tag_seed"))
+                self.assertEqual(len(session.scalars(select(db.AuditLog).where(db.AuditLog.action == "purge")).all()), 5)
+
+    def test_purge_deletes_unshared_photos_and_preserves_shared_photos(self) -> None:
+        self._insert_trash_records()
+        with tempfile.TemporaryDirectory() as media_dir, patch("backend.main.MEDIA_DIR", Path(media_dir)):
+            unique = "a" * 32 + ".png"
+            shared = "b" * 32 + ".jpg"
+            for name in (unique, shared):
+                (Path(media_dir) / name).write_bytes(b"photo")
+            with db.SessionLocal.begin() as session:
+                meal = session.get(db.Meal, "meal_trash")
+                meal.photos = [{"url": "/media/" + unique}, {"url": "/media/" + shared}]
+                meal.deleted_at = db.utc_now_ms()
+                workout = session.get(db.Workout, "workout_trash")
+                workout.photos = [{"url": "/media/" + shared}]
+            with self as client:
+                path = "/api/trash/meal/meal_trash"
+                with patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+                    self.assertEqual(client.request("DELETE", path, headers={"If-Match": '"meal_trash-v1"'}).status_code, 500)
+                with db.SessionLocal() as session:
+                    self.assertIsNotNone(session.get(db.Meal, "meal_trash"))
+                self.assertEqual(client.request("DELETE", path, headers={"If-Match": '"meal_trash-v1"'}).status_code, 200)
+                self.assertFalse((Path(media_dir) / unique).exists())
+                self.assertTrue((Path(media_dir) / shared).exists())
+                self.assertEqual(client.get("/media/" + shared).status_code, 200)
 
     def test_todo_create_rejects_kind_and_ui_trash_routes(self) -> None:
         headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
