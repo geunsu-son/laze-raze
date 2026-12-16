@@ -272,6 +272,32 @@ class DiaryPatch(StrictModel):
     content: str | None = None
 
 
+TAG_COLORS = ("rose", "sage", "sky", "amber", "violet", "slate", "coral", "teal")
+TAG_COLOR_SET = frozenset(TAG_COLORS)
+
+
+class TagCreate(StrictModel):
+    name: str = Field(min_length=1, max_length=30)
+    memo: str = ""
+    color: str = "rose"
+    external_id: str | None = Field(default=None, max_length=255)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name은 비어 있을 수 없습니다.")
+        return value
+
+    @field_validator("color")
+    @classmethod
+    def clean_color(cls, value: str) -> str:
+        if value not in TAG_COLOR_SET:
+            raise ValueError("지원하지 않는 태그 색입니다.")
+        return value
+
+
 @dataclass(frozen=True)
 class BotPrincipal:
     id: str
@@ -363,6 +389,107 @@ def _todo(row: db.Todo) -> dict[str, Any]:
     if row.deleted_at is not None:
         item["deletedAt"] = store.from_epoch_ms(row.deleted_at)
     return item
+
+
+def _tag(row: db.Tag) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "memo": row.memo,
+        "color": row.color,
+        "archived": row.archived,
+        "order": row.order_index,
+        "source": row.source,
+        "externalId": row.external_id,
+        "createdAt": store.from_epoch_ms(row.created_at),
+        "updatedAt": store.from_epoch_ms(row.updated_at),
+        "version": row.version,
+    }
+
+
+def _resolve_tag_filter(session: Session, tag_id: str | None, tag_name: str | None) -> str | None:
+    if tag_id is None and tag_name is None:
+        return None
+    resolved_id: str | None = None
+    if tag_name is not None:
+        name = tag_name.strip()
+        if not name:
+            raise HTTPException(status_code=422, detail={"code": "INVALID_TAG_NAME", "message": "tagName은 비어 있을 수 없습니다."})
+        by_name = session.scalar(select(db.Tag).where(db.Tag.name_key == name.casefold(), db.Tag.archived.is_(False)))
+        if by_name is None:
+            raise HTTPException(status_code=404, detail={"code": "TAG_NOT_FOUND", "message": "태그를 찾을 수 없습니다."})
+        resolved_id = by_name.id
+    if tag_id is not None:
+        by_id = session.get(db.Tag, tag_id)
+        if by_id is None or by_id.archived:
+            raise HTTPException(status_code=404, detail={"code": "TAG_NOT_FOUND", "message": "태그를 찾을 수 없습니다."})
+        if resolved_id is not None and resolved_id != tag_id:
+            raise HTTPException(status_code=422, detail={"code": "TAG_FILTER_MISMATCH", "message": "tagId와 tagName이 같은 태그를 가리키지 않습니다."})
+        resolved_id = tag_id
+    return resolved_id
+
+
+def _create_tag(session: Session, principal: BotPrincipal, request: Request, values: dict[str, Any]) -> tuple[dict[str, Any], int, str | None]:
+    external_id = values.get("externalId")
+    duplicate = session.scalar(select(db.Tag).where(db.Tag.source == principal.name, db.Tag.external_id == external_id)) if external_id else None
+    if duplicate:
+        previous = _tag(duplicate)
+        fields = ("name", "memo", "color")
+        if any(previous.get(key) != values.get(key) for key in fields) or previous.get("archived"):
+            raise HTTPException(status_code=409, detail={"code": "EXTERNAL_ID_CONFLICT", "message": "같은 externalId의 내용이 다릅니다."})
+        return previous, 200, _etag(duplicate.id, duplicate.version)
+    name = values["name"]
+    name_key = name.casefold()
+    if session.scalar(select(db.Tag.id).where(db.Tag.name_key == name_key, db.Tag.archived.is_(False))):
+        raise HTTPException(status_code=409, detail={"code": "TAG_NAME_CONFLICT", "message": "이미 존재하는 태그 이름입니다."})
+    now = db.utc_now_ms()
+    last_order = session.scalar(select(func.max(db.Tag.order_index)))
+    next_order = 0 if last_order is None else last_order + 1
+    row = db.Tag(
+        id="tag_" + uuid.uuid4().hex,
+        name=name,
+        name_key=name_key,
+        memo=values["memo"],
+        color=values["color"],
+        archived=False,
+        order_index=next_order,
+        source=principal.name,
+        external_id=external_id,
+        source_metadata={},
+        created_at=now,
+        updated_at=now,
+        version=1,
+    )
+    session.add(row)
+    session.flush()
+    _audit(session, principal, request, "create", "tag", row.id, None, 1, list(values))
+    return _tag(row), 201, _etag(row.id, row.version)
+
+
+def _delete_tag(session: Session, tag_id: str, principal: BotPrincipal, request: Request, if_match: str | None) -> tuple[dict[str, Any], int, str | None]:
+    row = session.get(db.Tag, tag_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "태그를 찾을 수 없습니다."})
+    _require_match(if_match, row.id, row.version)
+    linked_todos = list(session.scalars(select(db.Todo).where(db.Todo.id.in_(select(db.TodoTag.todo_id).where(db.TodoTag.tag_id == tag_id)))))
+    now = db.utc_now_ms()
+    for todo in linked_todos:
+        remaining = [link.tag_id for link in todo.tag_links if link.tag_id != tag_id]
+        before = todo.version
+        changed = ["tagIds"]
+        if todo.primary_tag_id == tag_id:
+            todo.primary_tag_id = remaining[0] if remaining else None
+            changed.append("primaryTagId")
+        todo.updated_at = now
+        todo.version += 1
+        session.flush()
+        _audit(session, principal, request, "update", "todo", todo.id, before, todo.version, changed)
+    session.execute(delete(db.TodoTag).where(db.TodoTag.tag_id == tag_id), execution_options={"synchronize_session": False})
+    before = row.version
+    session.delete(row)
+    session.flush()
+    _audit(session, principal, request, "delete", "tag", tag_id, before, None, ["deleted"])
+    return {"ok": True, "id": tag_id}, 200, None
 
 
 def _health(row: Any, kind: str) -> dict[str, Any]:
@@ -768,21 +895,26 @@ def list_todos(
     date_from: Date | None = Query(default=None, alias="from"),
     to: Date | None = None,
     done: bool | None = None,
+    tag_id: str | None = Query(default=None, alias="tagId"),
+    tag_name: str | None = Query(default=None, alias="tagName"),
     include_deleted: bool = Query(default=False, alias="includeDeleted"),
 ) -> list[dict[str, Any]]:
     _scope(principal, "read:todos")
     if date_from and to and date_from > to:
         raise HTTPException(status_code=422, detail={"code": "INVALID_RANGE", "message": "from은 to보다 늦을 수 없습니다."})
-    stmt = select(db.Todo)
-    if not include_deleted:
-        stmt = stmt.where(db.Todo.deleted_at.is_(None))
-    if date_from:
-        stmt = stmt.where(_todo_reaches(date_from))
-    if to:
-        stmt = stmt.where(db.Todo.date <= to)
-    if done is not None:
-        stmt = stmt.where(db.Todo.done.is_(done))
     with db.SessionLocal() as session:
+        resolved_tag = _resolve_tag_filter(session, tag_id, tag_name)
+        stmt = select(db.Todo)
+        if not include_deleted:
+            stmt = stmt.where(db.Todo.deleted_at.is_(None))
+        if date_from:
+            stmt = stmt.where(_todo_reaches(date_from))
+        if to:
+            stmt = stmt.where(db.Todo.date <= to)
+        if done is not None:
+            stmt = stmt.where(db.Todo.done.is_(done))
+        if resolved_tag is not None:
+            stmt = stmt.where(db.Todo.id.in_(select(db.TodoTag.todo_id).where(db.TodoTag.tag_id == resolved_tag)))
         rows = session.scalars(stmt.order_by(db.Todo.date, db.Todo.position, db.Todo.id)).all()
         return [_todo(row) for row in rows]
 
@@ -802,7 +934,44 @@ def get_todo(item_id: str, response: Response, principal: BotPrincipal = Depends
 def list_tags(principal: BotPrincipal = Depends(require_bot)) -> list[dict[str, Any]]:
     _scope(principal, "read:todos")
     with db.SessionLocal() as session:
-        return [{"id": tag.id, "name": tag.name, "color": tag.color} for tag in session.scalars(select(db.Tag).where(db.Tag.archived.is_(False)).order_by(db.Tag.order_index, db.Tag.id))]
+        return [_tag(tag) for tag in session.scalars(select(db.Tag).where(db.Tag.archived.is_(False)).order_by(db.Tag.order_index, db.Tag.id))]
+
+
+@router.get("/tags/{tag_id}", summary="태그 한 건 조회")
+def get_tag(tag_id: str, response: Response, principal: BotPrincipal = Depends(require_bot)) -> dict[str, Any]:
+    _scope(principal, "read:todos")
+    with db.SessionLocal() as session:
+        row = session.get(db.Tag, tag_id)
+        if row is None or row.archived:
+            raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": "태그를 찾을 수 없습니다."})
+        response.headers["ETag"] = _etag(row.id, row.version)
+        return _tag(row)
+
+
+@router.post("/tags", status_code=201, responses={200: {"description": "같은 externalId의 기존 태그"}}, summary="태그 생성")
+def create_tag(
+    payload: TagCreate,
+    request: Request,
+    response: Response,
+    principal: BotPrincipal = Depends(require_bot),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, Any]:
+    _scope(principal, "write:todos")
+    values = payload.model_dump(by_alias=True)
+    return _write(request, response, principal, values, lambda session: _create_tag(session, principal, request, values), idempotency_key)
+
+
+@router.delete("/tags/{tag_id}", summary="태그 삭제 (할일 연결만 해제, 할일은 유지)")
+def delete_tag(
+    tag_id: str,
+    request: Request,
+    response: Response,
+    principal: BotPrincipal = Depends(require_bot),
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict[str, Any]:
+    _scope(principal, "write:todos")
+    return _write(request, response, principal, {}, lambda session: _delete_tag(session, tag_id, principal, request, if_match), idempotency_key)
 
 
 @router.post("/todos", summary="할 일 생성")

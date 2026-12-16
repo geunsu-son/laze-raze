@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from urllib import error as urlerror
+from urllib import parse as urlparse
 from urllib import request as urlrequest
 
 from fastapi import HTTPException
@@ -349,10 +350,99 @@ class BotApiTests(unittest.TestCase):
         self.assertEqual(response["health"]["kcal"], 380)
         self.assertIn("/api/bot/v1/meals", self.openapi["paths"])
         self.assertIn("/api/bot/v1/week", self.openapi["paths"])
+        self.assertIn("/api/bot/v1/tags", self.openapi["paths"])
+        self.assertIn("/api/bot/v1/tags/{tag_id}", self.openapi["paths"])
         from backend.main import app
 
         route_paths = {route.path for route in app.routes if hasattr(route, "path")}
         self.assertTrue({"/docs", "/redoc", "/openapi.json"}.issubset(route_paths))
+
+    def test_tag_create_filter_and_delete_keeps_todos(self) -> None:
+        headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}
+        with self as client:
+            created = client.post(
+                "/api/bot/v1/tags",
+                {"name": "LH하남", "color": "sky", "memo": "공고", "externalId": "tag:lh-hanam"},
+                headers | {"Idempotency-Key": "create-lh-hanam"},
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+            tag = created.json()
+            self.assertEqual(tag["name"], "LH하남")
+            self.assertEqual(tag["color"], "sky")
+            self.assertFalse(tag["archived"])
+            self.assertEqual(tag["order"], 1)
+            replay = client.post(
+                "/api/bot/v1/tags",
+                {"name": "LH하남", "color": "sky", "memo": "공고", "externalId": "tag:lh-hanam"},
+                headers | {"Idempotency-Key": "create-lh-hanam"},
+            )
+            self.assertEqual(replay.headers.get("Idempotent-Replay"), "true")
+            self.assertEqual(replay.json(), tag)
+            conflict = client.post("/api/bot/v1/tags", {"name": "LH하남", "color": "rose"}, headers)
+            self.assertEqual(conflict.status_code, 409, conflict.text)
+
+            todo = client.post(
+                "/api/bot/v1/todos",
+                {"title": "서류 제출", "date": "2026-12-21", "tagIds": [tag["id"]], "externalId": "todo:lh-docs"},
+                headers | {"Idempotency-Key": "todo-lh-docs"},
+            )
+            self.assertEqual(todo.status_code, 201, todo.text)
+            by_name = client.get("/api/bot/v1/todos?" + urlparse.urlencode({"tagName": "LH하남", "done": "false"}), headers)
+            self.assertEqual(by_name.status_code, 200, by_name.text)
+            self.assertEqual({row["id"] for row in by_name.json()}, {todo.json()["id"]})
+            by_id = client.get(f"/api/bot/v1/todos?tagId={tag['id']}", headers)
+            self.assertEqual({row["id"] for row in by_id.json()}, {todo.json()["id"]})
+            seed_only = client.get("/api/bot/v1/todos?" + urlparse.urlencode({"tagName": "프로젝트"}), headers)
+            self.assertEqual({row["id"] for row in seed_only.json()}, {"todo_seed"})
+            missing = client.get("/api/bot/v1/todos?" + urlparse.urlencode({"tagName": "없는태그"}), headers)
+            self.assertEqual(missing.status_code, 404)
+            mismatch = client.get("/api/bot/v1/todos?" + urlparse.urlencode({"tagId": tag["id"], "tagName": "프로젝트"}), headers)
+            self.assertEqual(mismatch.status_code, 422)
+
+            multi_tag_todo = client.post(
+                "/api/bot/v1/todos",
+                {"title": "공통 일정", "date": "2026-12-21", "tagIds": [tag["id"], "tag_seed"], "primaryTagId": tag["id"]},
+                headers,
+            )
+            self.assertEqual(multi_tag_todo.status_code, 201, multi_tag_todo.text)
+            listed = client.get("/api/bot/v1/tags", headers)
+            self.assertEqual(listed.status_code, 200)
+            self.assertTrue(any(row["id"] == tag["id"] for row in listed.json()))
+            fetched = client.get(f"/api/bot/v1/tags/{tag['id']}", headers)
+            self.assertEqual(fetched.status_code, 200)
+            etag = fetched.headers["ETag"]
+            denied_match = client.request("DELETE", f"/api/bot/v1/tags/{tag['id']}", headers=headers)
+            self.assertEqual(denied_match.status_code, 428)
+            stale_match = client.request("DELETE", f"/api/bot/v1/tags/{tag['id']}", headers=headers | {"If-Match": '"stale"'})
+            self.assertEqual(stale_match.status_code, 412)
+            deleted = client.request(
+                "DELETE",
+                f"/api/bot/v1/tags/{tag['id']}",
+                headers=headers | {"If-Match": etag, "Idempotency-Key": "delete-lh-hanam"},
+            )
+            self.assertEqual(deleted.status_code, 200, deleted.text)
+            self.assertEqual(deleted.json(), {"ok": True, "id": tag["id"]})
+            replay_delete = client.request(
+                "DELETE",
+                f"/api/bot/v1/tags/{tag['id']}",
+                headers=headers | {"If-Match": etag, "Idempotency-Key": "delete-lh-hanam"},
+            )
+            self.assertEqual(replay_delete.headers.get("Idempotent-Replay"), "true")
+            self.assertEqual(replay_delete.json(), deleted.json())
+
+            kept = client.get(f"/api/bot/v1/todos/{todo.json()['id']}", headers)
+            self.assertEqual(kept.status_code, 200, kept.text)
+            self.assertEqual(kept.json()["tagIds"], [])
+            self.assertIsNone(kept.json()["primaryTagId"])
+            multi_tag_kept = client.get(f"/api/bot/v1/todos/{multi_tag_todo.json()['id']}", headers)
+            self.assertEqual(multi_tag_kept.status_code, 200, multi_tag_kept.text)
+            self.assertEqual(multi_tag_kept.json()["tagIds"], ["tag_seed"])
+            self.assertEqual(multi_tag_kept.json()["primaryTagId"], "tag_seed")
+            self.assertEqual(multi_tag_kept.json()["version"], multi_tag_todo.json()["version"] + 1)
+            self.assertEqual(client.get(f"/api/bot/v1/tags/{tag['id']}", headers).status_code, 404)
+            seed = client.get("/api/bot/v1/todos/todo_seed", headers)
+            self.assertEqual(seed.json()["tagIds"], ["tag_seed"])
+            self.assertEqual(seed.json()["primaryTagId"], "tag_seed")
 
     def test_legacy_ui_adapter_persists_only_changed_fields(self) -> None:
         with db.SessionLocal() as session:
@@ -395,6 +485,11 @@ class BotApiTests(unittest.TestCase):
             ("GET", "/api/bot/v1/diary/2026-12-03", None),
             ("PUT", "/api/bot/v1/diary/2026-12-03", {"content": "entry"}),
             ("PATCH", "/api/bot/v1/diary/2026-12-03", {"content": "entry"}),
+            ("GET", "/api/bot/v1/tags", None),
+            ("GET", "/api/bot/v1/tags/tag_seed", None),
+            ("POST", "/api/bot/v1/tags", {"name": "새태그"}),
+            ("DELETE", "/api/bot/v1/tags/tag_seed", None),
+            ("GET", "/api/bot/v1/todos?tagName=%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8", None),
         ]
         with self as client:
             for method, path, body in routes:
