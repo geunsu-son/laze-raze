@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import asyncio
 import json as jsonlib
 import socket
 import threading
@@ -892,6 +893,73 @@ class BotApiTests(unittest.TestCase):
                 self.assertFalse((Path(media_dir) / unique).exists())
                 self.assertTrue((Path(media_dir) / shared).exists())
                 self.assertEqual(client.get("/media/" + shared).status_code, 200)
+
+    def test_purge_restores_all_photos_if_second_delete_fails(self) -> None:
+        self._insert_trash_records()
+        with tempfile.TemporaryDirectory() as media_dir, patch("backend.main.MEDIA_DIR", Path(media_dir)):
+            names = ["a" * 32 + ".png", "b" * 32 + ".jpg"]
+            for name in names:
+                (Path(media_dir) / name).write_bytes(name.encode())
+            with db.SessionLocal.begin() as session:
+                meal = session.get(db.Meal, "meal_trash")
+                meal.photos = [{"url": "/media/" + name} for name in names]
+                meal.deleted_at = db.utc_now_ms()
+            original_unlink = Path.unlink
+
+            def fail_second(path: Path, *args: Any, **kwargs: Any) -> None:
+                if path.name == names[1]:
+                    raise PermissionError("locked")
+                original_unlink(path, *args, **kwargs)
+
+            with self as client:
+                url = "/api/trash/meal/meal_trash"
+                headers = {"If-Match": '"meal_trash-v1"'}
+                with patch.object(Path, "unlink", fail_second):
+                    self.assertEqual(client.request("DELETE", url, headers=headers).status_code, 500)
+                for name in names:
+                    self.assertEqual((Path(media_dir) / name).read_bytes(), name.encode())
+                    self.assertEqual(client.get("/media/" + name).status_code, 200)
+                with db.SessionLocal() as session:
+                    self.assertIsNotNone(session.get(db.Meal, "meal_trash"))
+                self.assertEqual(client.request("DELETE", url, headers=headers).status_code, 200)
+                self.assertTrue(all(not (Path(media_dir) / name).exists() for name in names))
+
+    def test_startup_recovers_interrupted_purge_and_retries_failed_recovery(self) -> None:
+        from backend.main import lifespan
+
+        self._insert_trash_records()
+        with tempfile.TemporaryDirectory() as media_dir, patch("backend.main.MEDIA_DIR", Path(media_dir)), patch("backend.main.database.ensure_database_ready"):
+            name = "a" * 32 + ".png"
+            removed_name = "b" * 32 + ".jpg"
+            incomplete_name = "c" * 32 + ".png"
+            with db.SessionLocal.begin() as session:
+                meal = session.get(db.Meal, "meal_trash")
+                meal.photos = [{"url": "/media/" + name}, {"url": "/media/" + incomplete_name}]
+                meal.deleted_at = db.utc_now_ms()
+            ready = Path(media_dir) / "purge-v2-ready"
+            ready.mkdir()
+            (ready / "ready").touch()
+            (ready / name).write_bytes(b"original")
+            (ready / removed_name).write_bytes(b"deleted")
+            incomplete = Path(media_dir) / "purge-v2-incomplete"
+            incomplete.mkdir()
+            (incomplete / incomplete_name).write_bytes(b"partial")
+            (Path(media_dir) / incomplete_name).write_bytes(b"intact")
+
+            async def start() -> None:
+                async with lifespan(self.app):
+                    pass
+
+            with patch("backend.main.shutil.copy2", side_effect=PermissionError("locked")):
+                with self.assertRaises(PermissionError):
+                    asyncio.run(start())
+            self.assertTrue((ready / name).exists())
+            asyncio.run(start())
+            self.assertEqual((Path(media_dir) / name).read_bytes(), b"original")
+            self.assertEqual((Path(media_dir) / incomplete_name).read_bytes(), b"intact")
+            self.assertFalse((Path(media_dir) / removed_name).exists())
+            self.assertFalse(ready.exists())
+            self.assertFalse(incomplete.exists())
 
     def test_todo_create_rejects_kind_and_ui_trash_routes(self) -> None:
         headers = {"X-Laze-Token": "lz_test-token-for-bot-api"}

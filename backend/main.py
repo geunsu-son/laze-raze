@@ -8,6 +8,8 @@ import json
 import math
 import os
 import re
+import shutil
+import tempfile
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -400,6 +402,21 @@ def public_state(value: dict[str, Any]) -> dict[str, Any]:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     database.ensure_database_ready()
+    with database.SessionLocal() as session:
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        referenced = set()
+        for model in (database.Meal, database.Workout, database.InBody):
+            for row in session.scalars(select(model)):
+                referenced.update(photo.get("url") for photo in row.photos if isinstance(photo, dict) and isinstance(photo.get("url"), str))
+        for backup_dir in MEDIA_DIR.glob("purge-v2-*"):
+            if not backup_dir.is_dir() or backup_dir.is_symlink():
+                continue
+            if (backup_dir / "ready").is_file():
+                for backup in backup_dir.iterdir():
+                    if re.fullmatch(r"[0-9a-f]{32}\.(?:jpg|png|webp)", backup.name) and f"/media/{backup.name}" in referenced:
+                        shutil.copy2(backup, MEDIA_DIR / backup.name)
+            shutil.rmtree(backup_dir)
+        session.commit()
     yield
 
 
@@ -929,21 +946,39 @@ def purge_trash(item_type: str, item_id: str, request: Request) -> dict[str, Any
             raise HTTPException(status_code=428, detail="최신 항목 정보가 필요합니다.")
         if match != f'"{row.id}-v{row.version}"':
             raise HTTPException(status_code=412, detail="항목이 변경되었습니다. 새로고침 후 다시 시도하세요.")
+        photo_paths: list[Path] = []
         if item_type in {"meal", "workout", "inbody"}:
             photo_urls = {photo.get("url") for photo in row.photos if isinstance(photo, dict) and isinstance(photo.get("url"), str)}
             for health_model in (database.Meal, database.Workout, database.InBody):
                 for other in session.scalars(select(health_model).where(health_model.id != row.id) if health_model is model else select(health_model)):
                     photo_urls.difference_update(photo.get("url") for photo in other.photos if isinstance(photo, dict) and isinstance(photo.get("url"), str))
-            for url in photo_urls:
+            for url in sorted(photo_urls):
                 if re.fullmatch(r"/media/[0-9a-f]{32}\.(?:jpg|png|webp)", url):
                     path = MEDIA_DIR / url.removeprefix("/media/")
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError:
-                        raise HTTPException(status_code=500, detail="사진을 삭제하지 못했습니다. 다시 시도하세요.")
-        state_store.add_audit(session, "ui", "web", "purge", item_type, row.id, row.version, None, ["deleted"], getattr(request.state, "request_id", None))
-        session.delete(row)
-        session.commit()
+                    if path.is_file():
+                        photo_paths.append(path)
+        backup_dir = Path(tempfile.mkdtemp(prefix="purge-v2-", dir=MEDIA_DIR)) if photo_paths else None
+        backed_up: list[Path] = []
+        try:
+            if backup_dir:
+                for path in photo_paths:
+                    shutil.copy2(path, backup_dir / path.name)
+                    backed_up.append(path)
+                (backup_dir / "ready").touch()
+                for path in photo_paths:
+                    path.unlink()
+            state_store.add_audit(session, "ui", "web", "purge", item_type, row.id, row.version, None, ["deleted"], getattr(request.state, "request_id", None))
+            session.delete(row)
+            session.commit()
+        except Exception:
+            session.rollback()
+            if backup_dir:
+                for path in backed_up:
+                    shutil.copy2(backup_dir / path.name, path)
+                shutil.rmtree(backup_dir)
+            raise
+        if backup_dir:
+            shutil.rmtree(backup_dir)
     return {"ok": True, "id": item_id}
 
 
