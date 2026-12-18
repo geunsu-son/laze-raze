@@ -10,7 +10,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { formatDate, isoWeekKey, monthDates, monthLabel, nowKst, timeMinutes, timestampKst, todayKst, weekDates } from "./dates";
 import { TagChip } from "./TagChip";
-import { TimedTodoRow, TodoImportantIcon, timeRange } from "./TimedTodoRow";
+import { TimedTodoRow, timeRange } from "./TimedTodoRow";
 import type { usePlanner } from "./App";
 import { type DiaryEntry, type HealthOverview, type HealthPhoto, type HealthRecord, type InBody, type Meal, type MealItem, type PlannerState, type Tag, type Todo, type Workout } from "./types";
 
@@ -44,7 +44,7 @@ function sortTodos(todos: Todo[]) {
     const bTimed = Boolean(b.startTime);
     if (aTimed !== bTimed) return aTimed ? -1 : 1;
     if (aTimed && bTimed) return (a.startTime ?? "").localeCompare(b.startTime ?? "");
-    return Number(b.important) - Number(a.important);
+    return a.title.localeCompare(b.title);
   });
 }
 
@@ -143,7 +143,7 @@ function TodoDetail({ todo, tags, actions, onClose, onEdit, onDelete, onToggleDo
   if (duplicating) return <TodoComposer date={todo.date ?? ""} actions={actions} tags={tags} initialTodo={todo} onClose={onClose} />;
   return <Dialog isOpen aria-label="일정 상세" onOpenChange={(open) => { if (!open) onClose(); }} width="min(42rem, calc(100vw - 2rem))" maxHeight="min(86vh, 760px)" padding={4}>
     <section className="editor-dialog-content todo-memo-dialog-content">
-      <header className="dialog-heading health-detail-heading todo-detail-heading"><section className="todo-detail-title"><h2>{todo.important && <TodoImportantIcon />}<span className="todo-detail-title-text">{todo.title}</span>{linked && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</h2><p className="todo-detail-schedule">{[todo.date ? formatDate(todo.date) + (todo.endDate && todo.endDate !== todo.date ? ` ~ ${formatDate(todo.endDate)}` : "") : "날짜 없음", todo.startTime ? timeRange(todo) : "시간 미지정"].join(" · ")}</p></section><section className="health-detail-actions todo-detail-actions"><CheckboxInput label="완료" isLabelHidden value={todo.done} onChange={onToggleDone} /><Button label="복제" size="sm" variant="secondary" onClick={() => setDuplicating(true)} /><Button label="수정" size="sm" variant="secondary" onClick={onEdit} /><Button label="삭제" size="sm" variant="secondary" onClick={() => { if (onDelete() !== false) onClose(); }} /></section></header>
+      <header className="dialog-heading health-detail-heading todo-detail-heading"><section className="todo-detail-title"><h2><span className="todo-detail-title-text">{todo.title}</span>{linked && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</h2><p className="todo-detail-schedule">{[todo.date ? formatDate(todo.date) + (todo.endDate && todo.endDate !== todo.date ? ` ~ ${formatDate(todo.endDate)}` : "") : "날짜 없음", todo.startTime ? timeRange(todo) : "시간 미지정"].join(" · ")}</p></section><section className="health-detail-actions todo-detail-actions"><CheckboxInput label="완료" isLabelHidden value={todo.done} onChange={onToggleDone} /><Button label="복제" size="sm" variant="secondary" onClick={() => setDuplicating(true)} /><Button label="수정" size="sm" variant="secondary" onClick={onEdit} /><Button label="삭제" size="sm" variant="secondary" onClick={() => { if (onDelete() !== false) onClose(); }} /></section></header>
       {todo.tagIds.length > 0 && <section className="todo-detail-tags">{todo.tagIds.map((id) => { const tag = tags.find((item) => item.id === id); return tag ? <TagChip key={id} tag={tag} /> : null; })}</section>}
       {todo.memo.trim() && <MarkdownPreview value={todo.memo} />}
         <section>
@@ -239,17 +239,10 @@ export function TodoSearch({ data, actions, onClose }: { data: PlannerState; act
   </Dialog>;
 }
 
-function TodoImportantToggle({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) {
-  return <button type="button" className={"todo-important-toggle" + (value ? " is-on" : "")} aria-pressed={value} aria-label="중요" title="중요" onClick={() => onChange(!value)}>
-    <TodoImportantIcon decorative />
-  </button>;
-}
-
 function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tags: Tag[]; onSave: (changes: Partial<Todo>) => void; onClose: () => void; onDelete?: () => boolean | void }) {
   const [title, setTitle] = useState(todo.title);
   const [tagIds, setTagIds] = useState(todo.tagIds);
   const [primaryTagId, setPrimaryTagId] = useState(todo.primaryTagId);
-  const [important, setImportant] = useState(todo.important);
   const [date, setDate] = useState(todo.date ?? "");
   const [startTime, setStartTime] = useState(todo.startTime ?? "");
   const legacyEnd = todo.date && todo.startTime ? new Date(new Date(`${todo.date}T${todo.startTime}:00Z`).getTime() + (todo.durationMin ?? 30) * 60000).toISOString() : "";
@@ -269,7 +262,6 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tag
       title: title.trim() || todo.title,
       tagIds,
       primaryTagId,
-      important,
       date: date || null,
       startTime: releaseTime || !startTime ? null : startTime,
       endDate: endDate || date || null,
@@ -283,7 +275,7 @@ function TodoEditor({ todo, tags, onSave, onClose, onDelete }: { todo: Todo; tag
     <section className="editor-dialog-content">
       <header className="dialog-heading"><h2>할일 수정</h2></header>
       <form className="editor-form" onSubmit={(event) => { event.preventDefault(); save(); }}>
-        <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} /><TodoImportantToggle value={important} onChange={setImportant} /></section>
+        <TextInput label="제목" value={title} onChange={setTitle} />
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} />
         <section className="todo-date-time-row"><label className="planner-date-field"><span>시작일</span><input className="planner-date-control" type="date" value={date} onChange={(event) => { const value = event.currentTarget.value; if (!endDate || endDate === date) setEndDate(value); setDate(value); }} /></label><label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={startTime} onChange={(event) => setStartTime(event.currentTarget.value)} /></label></section>
         <section className="todo-date-time-row"><label className="planner-date-field"><span>종료일</span><input className="planner-date-control" type="date" value={endDate} onChange={(event) => setEndDate(event.currentTarget.value)} /></label><label className="planner-date-field"><span>종료 시간</span><input className="planner-date-control" type="time" value={endTime} onChange={(event) => setEndTime(event.currentTarget.value)} /></label></section>
@@ -304,7 +296,6 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, i
   const [title, setTitle] = useState(initialTodo?.title ?? "");
   const [tagIds, setTagIds] = useState<string[]>(initialTodo?.tagIds ?? []);
   const [primaryTagId, setPrimaryTagId] = useState<string | null>(initialTodo?.primaryTagId ?? null);
-  const [important, setImportant] = useState(initialTodo?.important ?? false);
   const [todoDate, setTodoDate] = useState(date);
   const [time, setTime] = useState(initialTodo?.startTime ?? startTime);
   const initialStartTime = initialTodo?.startTime ?? startTime;
@@ -327,11 +318,11 @@ function TodoComposer({ date, startTime = "", durationMin = 30, actions, tags, i
           return;
         }
         setBusy(true);
-        const added = await actions.addTodo({ title: cleanTitle, important, date: todoDate || null, endDate: endDate || todoDate || null, tagIds, primaryTagId, startTime: time || null, endTime: endTime || null, memo });
+        const added = await actions.addTodo({ title: cleanTitle, date: todoDate || null, endDate: endDate || todoDate || null, tagIds, primaryTagId, startTime: time || null, endTime: endTime || null, memo });
         setBusy(false);
         if (added) onClose();
       }}>
-        <section className="todo-title-important-row"><TextInput label="제목" value={title} onChange={setTitle} placeholder="할 일을 입력하세요" /><CheckboxInput label="중요" value={important} onChange={setImportant} /></section>
+        <TextInput label="제목" value={title} onChange={setTitle} placeholder="할 일을 입력하세요" />
         <TodoTagPicker tags={tags} tagIds={tagIds} primaryTagId={primaryTagId} onChange={(ids, primary) => { setTagIds(ids); setPrimaryTagId(primary); }} />
         <section className="todo-date-time-row"><label className="planner-date-field"><span>시작일</span><input className="planner-date-control" type="date" value={todoDate} onChange={(event) => { const value = event.currentTarget.value; if (!endDate || endDate === todoDate) setEndDate(value); setTodoDate(value); }} /></label><label className="planner-date-field"><span>시작 시간</span><input className="planner-date-control" type="time" value={time} onChange={(event) => setTime(event.currentTarget.value)} /></label></section>
         <section className="todo-date-time-row"><label className="planner-date-field"><span>종료일</span><input className="planner-date-control" type="date" value={endDate} onChange={(event) => setEndDate(event.currentTarget.value)} /></label><label className="planner-date-field"><span>종료 시간</span><input className="planner-date-control" type="time" value={endTime} onChange={(event) => setEndTime(event.currentTarget.value)} /></label></section>
@@ -738,9 +729,9 @@ function HealthRecordEditor({ date, initialKind, record, duplicate = false, acti
           <label className="planner-date-field">구분<select className="planner-date-control" value={mealType} onChange={(event) => setMealType(event.currentTarget.value as Meal["mealType"])}>{mealTypes.map((value) => <option key={value}>{value}</option>)}</select></label>
           <section className="meal-item-editor"><header><strong>메뉴</strong><Button label="+ 메뉴" size="sm" variant="secondary" type="button" onClick={() => setMealItems((items) => [...items, { id: newMealItemId(), name: "", kcal: null, kind: "food" }])} /></header>
             <ul>{mealItems.map((item, index) => <li key={item.id}>
-              <label className="planner-date-field"><span>음식 {index + 1}</span><input className="planner-date-control" value={item.name ?? ""} onChange={(event) => { const name = event.currentTarget.value; setMealItems((items) => items.map((entry) => entry.id === item.id ? { ...entry, name } : entry)); }} placeholder="예: 삶은 달걀" /></label>
-              <label className="planner-date-field"><span>kcal</span><input className="planner-date-control" type="number" min={0} max={5000} step={1} value={item.kcal ?? ""} onChange={(event) => { const value = event.currentTarget.value; setMealItems((items) => items.map((entry) => entry.id === item.id ? { ...entry, kcal: value === "" ? null : Number(value) } : entry)); }} placeholder="모르면 비워두기" /></label>
-              {mealItems.length > 1 && <Button label={`음식 ${index + 1} 삭제`} size="sm" variant="secondary" type="button" onClick={() => { if (window.confirm("삭제하시겠습니까?")) setMealItems((items) => items.filter((entry) => entry.id !== item.id)); }} />}
+              <label className="planner-date-field">{index === 0 && <span>메뉴명</span>}<input className="planner-date-control" value={item.name ?? ""} aria-label={index === 0 ? undefined : `메뉴명 ${index + 1}`} onChange={(event) => { const name = event.currentTarget.value; setMealItems((items) => items.map((entry) => entry.id === item.id ? { ...entry, name } : entry)); }} placeholder="예: 삶은 달걀" /></label>
+              <label className="planner-date-field">{index === 0 && <span>kcal</span>}<input className="planner-date-control" type="number" min={0} max={5000} step={1} value={item.kcal ?? ""} aria-label={index === 0 ? undefined : `kcal ${index + 1}`} onChange={(event) => { const value = event.currentTarget.value; setMealItems((items) => items.map((entry) => entry.id === item.id ? { ...entry, kcal: value === "" ? null : Number(value) } : entry)); }} placeholder="모르면 비워두기" /></label>
+              {mealItems.length > 1 && <Button label="삭제" size="sm" variant="secondary" type="button" onClick={() => { if (window.confirm("삭제하시겠습니까?")) setMealItems((items) => items.filter((entry) => entry.id !== item.id)); }} />}
             </li>)}</ul>
             <label className="planner-date-field"><span>기타 kcal · 합계 보정</span><input className="planner-date-control" type="number" min={0} max={5000} step={1} value={otherKcal} onChange={(event) => setOtherKcal(event.currentTarget.value)} placeholder="메뉴로 표시하지 않을 kcal" /></label>
           </section>
@@ -1092,7 +1083,7 @@ export function MonthlyView({ data, actions }: { data: PlannerState; actions: Ac
           <section className="calendar-item-list" aria-label={`${formatDate(date)} 할일`}>
             {todos.slice(0, 3).map((todo) => <button className={`calendar-item${todo.done ? " is-done" : ""}`} type="button" key={todo.id} onClick={() => setSelectedTodo(todo)} aria-label={`${todo.startTime ? timeRange(todo) + " " : ""}${todo.title} 상세 보기`}>
               {todo.startTime && <time>{timeRange(todo)}</time>}
-              <span className="calendar-item-title-line"><span className="calendar-item-label">{todo.important && <TodoImportantIcon />}{todo.title}</span>{Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0 && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</span>
+              <span className="calendar-item-title-line"><span className="calendar-item-label">{todo.title}</span>{Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0 && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</span>
             </button>)}
             {todos.length > 3 && <small className="calendar-item-more">… +{todos.length - 3}</small>}
           </section>

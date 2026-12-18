@@ -57,13 +57,6 @@ function MemoSvg() {
   return <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M5 3.5h9l5 5v12H5z" /><path d="M14 3.5v5h5M8 13h8M8 17h8" /></svg>;
 }
 
-export function TodoImportantIcon({ decorative = false }: { decorative?: boolean }) {
-  return <i className="todo-important-icon" role={decorative ? undefined : "img"} aria-label={decorative ? undefined : "중요"} aria-hidden={decorative || undefined}>
-    <small className="todo-important-star" aria-hidden="true">★</small>
-    <svg className="todo-important-flame" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.2 1.2c.4 2.1-.4 3.2-1.6 4.5-.8.9-1.5 1.8-1.5 3.2a2.3 2.3 0 0 0 4.6 0c0-.9-.4-1.7-1.1-2.5 2.6 1 4.1 3 4.1 5.1a5.7 5.7 0 0 1-11.4 0c0-2.2 1.2-4 3.3-6.2.9-1 1.6-2 1.8-3.7 0-.2 1.3-.4 1.8-.4Z" /></svg>
-  </i>;
-}
-
 export function TimedTodoRow({
   todo,
   primaryTag,
@@ -101,7 +94,7 @@ export function TimedTodoRow({
     <section className="timed-todo-main" role={onView ? "button" : undefined} tabIndex={onView && !ariaHidden ? 0 : undefined} aria-label={onView ? todo.title + " 상세 보기" : undefined} onKeyDown={onView ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onView(); } } : undefined}>
       <section className="timed-todo-copy">
         {showTime && <time className="timed-todo-time">{timeLabel ?? (todo.startTime ? timeRange(todo) : "")}</time>}
-        <span className="timed-todo-title-line"><strong className="timed-todo-title">{todo.important && <TodoImportantIcon />}{todo.title}</strong>{Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0 && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</span>
+        <span className="timed-todo-title-line"><strong className="timed-todo-title">{todo.title}</strong>{Object.keys(todo.kakaoCalendarEvents ?? {}).length > 0 && <span className="kakao-linked-mark" aria-label="카카오 연동 기록 있음" title="카카오 연동 기록 있음">k</span>}</span>
       </section>
       {primaryTag && <TagChip tag={primaryTag} className="timed-todo-tag" />}
       {showDate && todo.date && <time className="timed-todo-date" dateTime={todo.date}>{todo.date}</time>}
