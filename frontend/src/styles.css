@@ -398,6 +398,11 @@ html[data-planner-theme="raze"] .topbar {
 .date-label-full { white-space: nowrap; }
 .date-label-compact { display: none; }
 
+@media (min-width: 801px) {
+  .date-label-picker { width: 17rem; flex: 0 0 17rem; }
+  .date-navigation-jump { width: 4.5rem; }
+}
+
 .header-metrics { display: inline-flex; flex-direction: row; gap: 0.4rem; flex-wrap: nowrap; flex-shrink: 0; white-space: nowrap; }
 .stat-pill {
   display: inline-flex;
